@@ -56,7 +56,7 @@ import kotlin.math.cos
 import kotlin.math.roundToInt
 import kotlin.math.sin
 
-private enum class Sheets { QUEUE, MODE, SPEED, VOLUME, COVER, GROUP, LYRICS, RENAME }
+private enum class Sheets { QUEUE, SPEED, VOLUME, COVER, GROUP, LYRICS, RENAME }
 
 @Composable
 fun rememberPosition(player: PlayerUi): State<Long> {
@@ -95,7 +95,7 @@ fun NowPlaying(player: PlayerUi, data: AppData, initialPage: Int = 0, onClose: (
                     }
                 }
             }
-            IconButton({ panel = Sheets.QUEUE }) { Icon(Icons.AutoMirrored.Filled.QueueMusic, "播放列表") }
+            Spacer(Modifier.width(48.dp))
         }
 
         HorizontalPager(pager, Modifier.weight(1f).fillMaxWidth()) { page ->
@@ -146,7 +146,7 @@ fun NowPlaying(player: PlayerUi, data: AppData, initialPage: Int = 0, onClose: (
         }
 
         Row(Modifier.fillMaxWidth().padding(horizontal = 8.dp).padding(bottom = 8.dp), Arrangement.SpaceEvenly) {
-            Tool(Icons.Default.Tune, "播放模式") { panel = Sheets.MODE }
+            Tool(Icons.AutoMirrored.Filled.QueueMusic, "播放列表") { panel = Sheets.QUEUE }
             Tool(Icons.Default.Speed, formatSpeed(data.speed)) { panel = Sheets.SPEED }
             Tool(Icons.AutoMirrored.Filled.VolumeUp, formatGain(prefs.gainDb)) { panel = Sheets.VOLUME }
             Tool(Icons.Default.Image, "圖片") { panel = Sheets.COVER }
@@ -158,7 +158,6 @@ fun NowPlaying(player: PlayerUi, data: AppData, initialPage: Int = 0, onClose: (
     val dismiss = { panel = null }
     when (panel) {
         Sheets.QUEUE -> QueueSheet(player, data, dismiss)
-        Sheets.MODE -> ModeSheet(data, dismiss)
         Sheets.SPEED -> SpeedSheet(data, dismiss)
         Sheets.VOLUME -> VolumeSheet(id, prefs, dismiss)
         Sheets.COVER -> CoverSheet(song, prefs, dismiss)
@@ -368,24 +367,6 @@ fun Sheet(title: String, onDismiss: () -> Unit, content: @Composable ColumnScope
             content()
         }
     }
-
-@Composable
-private fun ModeSheet(data: AppData, onDismiss: () -> Unit) = Sheet("播放模式", onDismiss) {
-    @Composable
-    fun option(label: String, selected: Boolean, onClick: () -> Unit) = Row(
-        Modifier.fillMaxWidth().clickable(onClick = onClick), verticalAlignment = Alignment.CenterVertically,
-    ) { RadioButton(selected, onClick); Text(label) }
-
-    Text("順序", color = Muted, fontSize = 13.sp)
-    OrderSetting.entries.forEach { o ->
-        option(o.label, data.mode.order == o) { Store.update { it.copy(mode = it.mode.withOrder(o)) } }
-    }
-    Spacer(Modifier.height(8.dp))
-    Text("重複", color = Muted, fontSize = 13.sp)
-    RepeatSetting.entries.forEach { r ->
-        option(r.label, data.mode.repeat == r) { Store.update { it.copy(mode = it.mode.copy(repeat = r)) } }
-    }
-}
 
 @OptIn(ExperimentalLayoutApi::class)
 @Composable

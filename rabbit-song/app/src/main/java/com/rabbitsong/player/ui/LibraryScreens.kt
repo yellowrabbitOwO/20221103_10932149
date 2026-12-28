@@ -13,9 +13,11 @@ import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.itemsIndexed
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.automirrored.filled.PlaylistAdd
+import androidx.compose.material.icons.automirrored.filled.QueueMusic
 import androidx.compose.material.icons.filled.*
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
@@ -44,6 +46,7 @@ fun RabbitAppScreen(player: PlayerUi) {
     var tab by rememberSaveable { mutableIntStateOf(0) }
     var openGroup by rememberSaveable { mutableStateOf<String?>(null) }
     var nowPlaying by rememberSaveable { mutableStateOf(false) }
+    var showQueue by remember { mutableStateOf(false) }
     val group = data.groups.find { it.id == openGroup }
 
     Box(Modifier.fillMaxSize()) {
@@ -51,7 +54,7 @@ fun RabbitAppScreen(player: PlayerUi) {
             snackbarHost = { if (!nowPlaying) SnackbarHost(snackbar) },
             bottomBar = {
                 Column {
-                    MiniPlayer(player, data) { nowPlaying = true }
+                    MiniPlayer(player, data, { showQueue = true }) { nowPlaying = true }
                     NavigationBar(containerColor = Panel) {
                         NavigationBarItem(tab == 0, { tab = 0 }, { Icon(Icons.Default.LibraryMusic, null) }, label = { Text("全部列表") })
                         NavigationBarItem(tab == 1, { tab = 1; openGroup = null }, { Icon(Icons.Default.Folder, null) }, label = { Text("群組") })
@@ -77,6 +80,7 @@ fun RabbitAppScreen(player: PlayerUi) {
                 SnackbarHost(snackbar, Modifier.align(Alignment.BottomCenter).navigationBarsPadding())
             }
         }
+        if (showQueue) QueueSheet(player, data) { showQueue = false }
     }
 }
 
@@ -309,7 +313,7 @@ fun AddToGroupDialog(data: AppData, songId: String, onDismiss: () -> Unit) {
 }
 
 @Composable
-private fun MiniPlayer(player: PlayerUi, data: AppData, onOpen: () -> Unit) {
+private fun MiniPlayer(player: PlayerUi, data: AppData, onQueue: () -> Unit, onOpen: () -> Unit) {
     val id = player.songId ?: return
     val song = data.library.find { it.id == id } ?: return
     Row(
@@ -322,20 +326,37 @@ private fun MiniPlayer(player: PlayerUi, data: AppData, onOpen: () -> Unit) {
             Icon(if (player.playing) Icons.Default.Pause else Icons.Default.PlayArrow, if (player.playing) "暫停" else "播放", tint = Yellow)
         }
         IconButton({ player.next() }) { Icon(Icons.Default.SkipNext, "下一首") }
+        IconButton(onQueue) { Icon(Icons.AutoMirrored.Filled.QueueMusic, "播放列表") }
     }
 }
 
+/** 目前的播放列表，依實際播放順序排列；打開時直接捲到正在播放的歌。 */
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun QueueSheet(player: PlayerUi, data: AppData, onDismiss: () -> Unit) {
     val byId = remember(data.library) { data.library.associateBy { it.id } }
+    val current = player.queue.indexOfFirst { it.index == player.index }
+    val list = rememberLazyListState((current - 1).coerceAtLeast(0))
     ModalBottomSheet(onDismiss) {
-        Text("播放列表（${player.queue.size}）", Modifier.padding(horizontal = 16.dp, vertical = 8.dp), fontWeight = FontWeight.Bold)
-        LazyColumn {
-            itemsIndexed(player.queue) { _, entry ->
+        Column(Modifier.padding(horizontal = 16.dp, vertical = 8.dp)) {
+            Text("目前播放列表", fontWeight = FontWeight.Bold, fontSize = 18.sp)
+            Text(
+                if (player.queue.isEmpty()) "目前沒有歌曲"
+                else "第 ${current + 1} 首，共 ${player.queue.size} 首・${data.mode.order.label}・${data.mode.repeat.label}",
+                color = Muted, fontSize = 13.sp,
+            )
+        }
+        LazyColumn(state = list) {
+            itemsIndexed(player.queue) { i, entry ->
                 val song = byId[entry.songId] ?: return@itemsIndexed
-                SongRow(song, data, entry.index == player.index, { player.jumpTo(entry.index) }) {
-                    IconButton({ player.removeFromQueue(entry.index) }) { Icon(Icons.Default.Close, "從播放列表移除", tint = Muted) }
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Box(Modifier.width(44.dp).padding(start = 12.dp), Alignment.Center) {
+                        if (i == current) Icon(Icons.Default.GraphicEq, "正在播放", tint = Yellow)
+                        else Text("${i + 1}", color = Muted, fontSize = 13.sp)
+                    }
+                    SongRow(song, data, i == current, { player.jumpTo(entry.index) }) {
+                        IconButton({ player.removeFromQueue(entry.index) }) { Icon(Icons.Default.Close, "從播放列表移除", tint = Muted) }
+                    }
                 }
             }
         }

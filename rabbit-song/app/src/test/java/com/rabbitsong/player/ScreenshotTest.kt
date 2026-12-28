@@ -86,12 +86,28 @@ class ScreenshotTest {
 
     @Test fun sheets() {
         nowPlaying(0)
-        for ((label, name) in listOf("播放模式" to "mode", "1x" to "speed", "+3 dB" to "volume", "圖片" to "image")) {
+        for ((label, name) in listOf("1x" to "speed", "+3 dB" to "volume", "圖片" to "image")) {
             rule.onNodeWithText(label).performClick()
             rule.waitForIdle(); shot(name)
             androidx.test.espresso.Espresso.pressBack()
             rule.waitForIdle()
         }
+    }
+
+    @Test fun queueFromMiniPlayer() {
+        player.index = 2; player.songId = "song2"
+        rule.setContent { RabbitTheme { RabbitAppScreen(player) } }
+        rule.onNodeWithContentDescription("播放列表").performClick()
+        rule.waitForIdle(); shot("queue")
+        rule.onNodeWithText("第 3 首，共 5 首・按順序播放・循環列表").assertExists()
+        rule.onNodeWithContentDescription("正在播放").assertExists()
+    }
+
+    @Test fun queueFromNowPlaying() {
+        nowPlaying(0)
+        rule.onNodeWithText("播放列表").performClick()
+        rule.waitForIdle()
+        rule.onNodeWithText("目前播放列表").assertExists()
     }
 
     @Test fun modeMenus() {

@@ -69,4 +69,30 @@ class ServiceTest {
         }
         controller.release()
     }
+
+    @Test fun `queue shown in the app matches the real play order`() {
+        val app = ApplicationProvider.getApplicationContext<RabbitApp>()
+        val ids = List(8) { "file://" + File(app.cacheDir, "q$it.mp3").path }
+        Store.update { AppData(library = ids.map { id -> Song(id, id.substringAfterLast('/')) }) }
+        val session = sessionOf(startService())
+        val future = MediaController.Builder(app, session.token).buildAsync()
+        runMainLooperUntil { future.isDone }
+        val ui = PlayerUi().apply { attach(future.get()) }
+        fun real() = RabbitPlayer.playOrder(session.player.currentTimeline, session.player.shuffleModeEnabled)
+
+        ui.play(ids, ids[3])
+        runMainLooperUntil { session.player.mediaItemCount == 8 && ui.queue.size == 8 }
+        assertEquals(ids, ui.queue.map { it.songId })
+
+        Store.update { it.copy(mode = it.mode.withOrder(OrderSetting.SHUFFLE_KEEP)) }
+        runMainLooperUntil { session.player.shuffleModeEnabled && ui.queue.map { it.index } == real() }
+        assertEquals(ids.toSet(), ui.queue.map { it.songId }.toSet())
+        assertEquals(ui.index, ui.queue.first().index)
+
+        val removed = ui.queue.last()
+        ui.removeFromQueue(removed.index)
+        runMainLooperUntil { session.player.mediaItemCount == 7 && ui.queue.map { it.index } == real() }
+        assertFalse(removed.songId in ui.queue.map { it.songId })
+        ui.release()
+    }
 }
