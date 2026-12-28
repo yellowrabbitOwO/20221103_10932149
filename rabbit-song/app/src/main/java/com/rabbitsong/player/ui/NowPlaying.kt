@@ -129,7 +129,7 @@ fun NowPlaying(player: PlayerUi, data: AppData, initialPage: Int = 0, onClose: (
             Arrangement.SpaceEvenly, Alignment.CenterVertically,
         ) {
             ModeMenu(
-                "播放順序", OrderSetting.entries, data.mode.order, { it.label }, ::orderIcon,
+                "播放順序", OrderSetting.entries, data.mode.order, { it.label }, { it.icon },
                 if (data.mode.shuffle) Yellow else Muted,
             ) { o -> Store.update { it.copy(mode = it.mode.withOrder(o)) } }
             IconButton({ player.previous() }, Modifier.size(56.dp)) { Icon(Icons.Default.SkipPrevious, "上一首", Modifier.size(38.dp)) }
@@ -141,7 +141,7 @@ fun NowPlaying(player: PlayerUi, data: AppData, initialPage: Int = 0, onClose: (
             }
             IconButton({ player.next() }, Modifier.size(56.dp)) { Icon(Icons.Default.SkipNext, "下一首", Modifier.size(38.dp)) }
             ModeMenu(
-                "重複模式", RepeatSetting.entries, data.mode.repeat, { it.label }, ::repeatIcon, Yellow,
+                "重複模式", RepeatSetting.entries, data.mode.repeat, { it.label }, { it.icon }, Yellow,
             ) { r -> Store.update { it.copy(mode = it.mode.copy(repeat = r)) } }
         }
 
@@ -172,12 +172,6 @@ fun NowPlaying(player: PlayerUi, data: AppData, initialPage: Int = 0, onClose: (
     }
 }
 
-private fun orderIcon(o: OrderSetting) = when (o) {
-    OrderSetting.SEQUENTIAL -> R.drawable.ic_sequential
-    OrderSetting.SHUFFLE_RENEW -> R.drawable.ic_shuffle
-    OrderSetting.SHUFFLE_KEEP -> R.drawable.ic_shuffle_loop
-}
-
 /** 按一下跳出所有選項的按鈕，目前的選項會打勾。 */
 @Composable
 private fun <T> ModeMenu(
@@ -197,13 +191,6 @@ private fun <T> ModeMenu(
             )
         }
     }
-}
-
-private fun repeatIcon(r: RepeatSetting) = when (r) {
-    RepeatSetting.STOP_AFTER_ONE -> R.drawable.ic_stop_after_one
-    RepeatSetting.REPEAT_ONE -> R.drawable.ic_repeat_one
-    RepeatSetting.LIST_ONCE -> R.drawable.ic_list_once
-    RepeatSetting.LIST_LOOP -> R.drawable.ic_repeat
 }
 
 private fun formatSpeed(v: Float) = String.format(Locale.ROOT, "%.2f", v).trimEnd('0').trimEnd('.') + "x"

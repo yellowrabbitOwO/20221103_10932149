@@ -41,12 +41,14 @@ class LogicTest {
 
     @Test fun `decodes big5`() = assertEquals("兔之歌", decodeText("兔之歌".toByteArray(charset("Big5"))))
 
-    @Test fun `notification button visits six modes and returns`() {
-        val start = PlayMode(false, true, RepeatSetting.LIST_ONCE)
-        val seen = generateSequence(start) { it.nextCombined() }.take(7).toList()
-        assertEquals(6, seen.map { it.combinedLabel }.toSet().size)
-        assertEquals(6, seen.map { it.combinedIcon }.toSet().size)
-        assertEquals(start, seen[6])
+    @Test fun `notification buttons cycle order and repeat independently`() {
+        val orders = generateSequence(PlayMode()) { it.nextOrder() }.take(4).toList()
+        assertEquals(OrderSetting.entries.toSet(), orders.take(3).map { it.order }.toSet())
+        assertEquals(orders[0].order, orders[3].order)
+        assertEquals(1, orders.map { it.repeat }.toSet().size)
+        val repeats = generateSequence(PlayMode()) { it.nextRepeat() }.take(5).toList()
+        assertEquals(RepeatSetting.entries.toSet(), repeats.take(4).map { it.repeat }.toSet())
+        assertEquals(repeats[0], repeats[4])
     }
 
     @Test fun `spectrum peak follows frequency`() {

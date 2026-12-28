@@ -35,18 +35,18 @@ data class SongPrefs(
 data class Group(val id: String, val name: String, val songIds: List<String> = emptyList())
 
 @Serializable
-enum class RepeatSetting(val label: String) {
-    STOP_AFTER_ONE("單首播放後停止"),
-    REPEAT_ONE("單首重複"),
-    LIST_ONCE("單次播放列表"),
-    LIST_LOOP("循環列表"),
+enum class RepeatSetting(val label: String, val icon: Int) {
+    STOP_AFTER_ONE("單首播放後停止", R.drawable.ic_stop_after_one),
+    REPEAT_ONE("單首重複", R.drawable.ic_repeat_one),
+    LIST_ONCE("單次播放列表", R.drawable.ic_list_once),
+    LIST_LOOP("循環列表", R.drawable.ic_repeat),
 }
 
 @Serializable
-enum class OrderSetting(val label: String) {
-    SEQUENTIAL("按順序播放"),
-    SHUFFLE_RENEW("隨機播放（每輪重新排序）"),
-    SHUFFLE_KEEP("隨機播放（每輪回到排序頂端）"),
+enum class OrderSetting(val label: String, val icon: Int) {
+    SEQUENTIAL("按順序播放", R.drawable.ic_sequential),
+    SHUFFLE_RENEW("隨機播放（每輪重新排序）", R.drawable.ic_shuffle),
+    SHUFFLE_KEEP("隨機播放（每輪回到排序頂端）", R.drawable.ic_shuffle_loop),
 }
 
 @Serializable
@@ -68,29 +68,9 @@ data class PlayMode(
         OrderSetting.SHUFFLE_KEEP -> copy(shuffle = true, renewEachCycle = false)
     }
 
-    /** 通知欄只剩一格能放模式鍵，所以把順序與重複合併成一輪六種狀態。 */
-    fun nextCombined(): PlayMode = when (repeat) {
-        RepeatSetting.LIST_ONCE -> copy(repeat = RepeatSetting.LIST_LOOP)
-        RepeatSetting.LIST_LOOP ->
-            if (!shuffle) copy(shuffle = true, repeat = RepeatSetting.LIST_ONCE)
-            else copy(repeat = RepeatSetting.REPEAT_ONE)
-        RepeatSetting.REPEAT_ONE -> copy(repeat = RepeatSetting.STOP_AFTER_ONE)
-        RepeatSetting.STOP_AFTER_ONE -> copy(shuffle = false, repeat = RepeatSetting.LIST_ONCE)
-    }
-
-    val combinedLabel: String
-        get() = when (repeat) {
-            RepeatSetting.REPEAT_ONE, RepeatSetting.STOP_AFTER_ONE -> repeat.label
-            else -> (if (shuffle) "隨機・" else "順序・") + repeat.label
-        }
-
-    val combinedIcon: Int
-        get() = when (repeat) {
-            RepeatSetting.REPEAT_ONE -> R.drawable.ic_repeat_one
-            RepeatSetting.STOP_AFTER_ONE -> R.drawable.ic_stop_after_one
-            RepeatSetting.LIST_ONCE -> if (shuffle) R.drawable.ic_shuffle else R.drawable.ic_list_once
-            RepeatSetting.LIST_LOOP -> if (shuffle) R.drawable.ic_shuffle_loop else R.drawable.ic_repeat
-        }
+    fun nextOrder() = withOrder(OrderSetting.entries.after(order))
+    fun nextRepeat() = copy(repeat = RepeatSetting.entries.after(repeat))
+    private fun <T> List<T>.after(item: T) = this[(indexOf(item) + 1) % size]
 }
 
 @Serializable

@@ -85,7 +85,8 @@ class PlaybackService : MediaSessionService() {
         setMediaNotificationProvider(
             DefaultMediaNotificationProvider.Builder(this).build().apply { setSmallIcon(R.drawable.ic_notification) }
         )
-        // 按叉叉後播放器會停在 IDLE，此時不能再把通知叫回來
+        // 暫停後立刻退出前景服務，通知才能滑掉；滑掉後播放器會停在 IDLE，不能再把通知叫回來
+        setForegroundServiceTimeoutMs(0)
         setShowNotificationForIdlePlayer(SHOW_NOTIFICATION_FOR_IDLE_PLAYER_NEVER)
 
         session = MediaSession.Builder(this, player)
@@ -138,10 +139,10 @@ class PlaybackService : MediaSessionService() {
         }
     }
 
-    /** 系統會自動放上一首、播放、下一首與進度條，剩下兩格依序是播放模式與右下角的叉叉。 */
+    /** 系統會自動放上一首、播放、下一首與進度條，剩下兩格給順序與重複。 */
     private fun buttons(mode: PlayMode) = listOf(
-        button(mode.combinedIcon, mode.combinedLabel, MODE),
-        button(R.drawable.ic_close, "關閉", CLOSE),
+        button(mode.order.icon, mode.order.label, ORDER),
+        button(mode.repeat.icon, mode.repeat.label, REPEAT),
     )
 
     private fun button(icon: Int, label: String, command: SessionCommand) =
@@ -152,25 +153,19 @@ class PlaybackService : MediaSessionService() {
             .setSlots(CommandButton.SLOT_OVERFLOW)
             .build()
 
-    private fun close() {
-        exo.pause()
-        exo.stop()
-        stopSelf()
-    }
-
     private inner class Callback : MediaSession.Callback {
         override fun onConnect(session: MediaSession, controller: MediaSession.ControllerInfo) =
             MediaSession.ConnectionResult.AcceptedResultBuilder(session)
                 .setAvailableSessionCommands(
-                    MediaSession.ConnectionResult.DEFAULT_SESSION_COMMANDS.buildUpon().add(MODE).add(CLOSE).build()
+                    MediaSession.ConnectionResult.DEFAULT_SESSION_COMMANDS.buildUpon().add(ORDER).add(REPEAT).build()
                 ).build()
 
         override fun onCustomCommand(
             session: MediaSession, controller: MediaSession.ControllerInfo, customCommand: SessionCommand, args: Bundle,
         ): ListenableFuture<SessionResult> {
             when (customCommand.customAction) {
-                MODE.customAction -> Store.update { it.copy(mode = it.mode.nextCombined()) }
-                CLOSE.customAction -> close()
+                ORDER.customAction -> Store.update { it.copy(mode = it.mode.nextOrder()) }
+                REPEAT.customAction -> Store.update { it.copy(mode = it.mode.nextRepeat()) }
             }
             return Futures.immediateFuture(SessionResult(SessionResult.RESULT_SUCCESS))
         }
@@ -217,7 +212,7 @@ class PlaybackService : MediaSessionService() {
 
     companion object {
         private const val TAG = "PlaybackService"
-        private val MODE = SessionCommand("com.rabbitsong.MODE", Bundle.EMPTY)
-        private val CLOSE = SessionCommand("com.rabbitsong.CLOSE", Bundle.EMPTY)
+        private val ORDER = SessionCommand("com.rabbitsong.ORDER", Bundle.EMPTY)
+        private val REPEAT = SessionCommand("com.rabbitsong.REPEAT", Bundle.EMPTY)
     }
 }

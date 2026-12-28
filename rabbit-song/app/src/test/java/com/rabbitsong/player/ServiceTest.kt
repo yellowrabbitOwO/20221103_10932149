@@ -3,7 +3,6 @@ package com.rabbitsong.player
 import android.content.ComponentName
 import android.content.Intent
 import android.os.Bundle
-import androidx.media3.common.Player
 import androidx.media3.session.MediaController
 import androidx.media3.session.MediaSession
 import androidx.media3.session.MediaSessionService
@@ -48,7 +47,7 @@ class ServiceTest {
         }
     }
 
-    @Test fun `controller plays from ids, buttons change mode and close stops`() {
+    @Test fun `controller plays from ids, order and repeat are separate buttons`() {
         val app = ApplicationProvider.getApplicationContext<RabbitApp>()
         val ids = listOf("a", "b").map { "file://" + File(app.cacheDir, "$it.mp3").path }
         Store.update { AppData(library = ids.map { id -> Song(id, id.substringAfterLast('/')) }, mode = PlayMode()) }
@@ -61,15 +60,13 @@ class ServiceTest {
         runMainLooperUntil { session.player.mediaItemCount == 2 }
         assertEquals(1, session.player.currentMediaItemIndex)
         assertEquals("b", session.player.mediaMetadata.title.toString())
-        assertEquals(listOf("順序・循環列表", "關閉"), session.mediaButtonPreferences.map { it.displayName.toString() })
+        assertEquals(listOf("按順序播放", "循環列表"), session.mediaButtonPreferences.map { it.displayName.toString() })
 
-        controller.sendCustomCommand(SessionCommand("com.rabbitsong.MODE", Bundle.EMPTY), Bundle.EMPTY)
-        runMainLooperUntil { Store.data.value.mode.shuffle }
-        runMainLooperUntil { session.mediaButtonPreferences[0].displayName == "隨機・單次播放列表" }
-
-        controller.play()
-        controller.sendCustomCommand(SessionCommand("com.rabbitsong.CLOSE", Bundle.EMPTY), Bundle.EMPTY)
-        runMainLooperUntil { !session.player.playWhenReady && session.player.playbackState == Player.STATE_IDLE }
+        controller.sendCustomCommand(SessionCommand("com.rabbitsong.ORDER", Bundle.EMPTY), Bundle.EMPTY)
+        controller.sendCustomCommand(SessionCommand("com.rabbitsong.REPEAT", Bundle.EMPTY), Bundle.EMPTY)
+        runMainLooperUntil {
+            session.mediaButtonPreferences.map { it.displayName.toString() } == listOf("隨機播放（每輪重新排序）", "單首播放後停止")
+        }
         controller.release()
     }
 }
