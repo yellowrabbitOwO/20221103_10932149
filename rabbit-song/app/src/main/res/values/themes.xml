@@ -1,0 +1,8 @@
+<resources>
+    <color name="rabbit_yellow">#FFC629</color>
+    <color name="rabbit_black">#121212</color>
+    <style name="Theme.RabbitSong" parent="android:Theme.Material.NoActionBar">
+        <item name="android:windowBackground">@color/rabbit_black</item>
+        <item name="android:colorAccent">@color/rabbit_yellow</item>
+    </style>
+</resources>

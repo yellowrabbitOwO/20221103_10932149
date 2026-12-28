@@ -1,0 +1,119 @@
+package com.rabbitsong.player
+
+import android.graphics.Color
+import androidx.compose.ui.test.*
+import androidx.compose.ui.test.junit4.createComposeRule
+import androidx.compose.foundation.Image
+import androidx.compose.foundation.background
+import androidx.compose.foundation.layout.*
+import androidx.compose.runtime.collectAsState
+import androidx.compose.runtime.getValue
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.res.painterResource
+import androidx.compose.ui.unit.dp
+import androidx.test.core.app.ApplicationProvider
+import androidx.test.ext.junit.runners.AndroidJUnit4
+import com.github.takahirom.roborazzi.captureRoboImage
+import com.github.takahirom.roborazzi.captureScreenRoboImage
+import com.rabbitsong.player.ui.*
+import kotlinx.coroutines.runBlocking
+import org.junit.Assert.assertEquals
+import org.junit.Before
+import org.junit.Rule
+import org.junit.Test
+import org.junit.runner.RunWith
+import org.robolectric.annotation.Config
+import org.robolectric.annotation.GraphicsMode
+
+@RunWith(AndroidJUnit4::class)
+@GraphicsMode(GraphicsMode.Mode.NATIVE)
+@Config(qualifiers = "w411dp-h891dp-xhdpi", sdk = [35])
+class ScreenshotTest {
+    @get:Rule val rule = createComposeRule()
+    private val player = PlayerUi()
+
+    @Before fun seed() {
+        val names = listOf("月の兎.flac", "Moonlight Hop.mp3", "晚安曲.m4a", "紅蘿蔔進行曲.mp3", "Yellow Ears.ogg")
+        val songs = names.mapIndexed { i, n -> Song("song$i", n, "收藏", listOf("Usagi", "", "小白")[i % 3], 180_000L + i * 21_000, tagsRead = true) }
+        Store.update {
+            AppData(
+                folderUri = "x", library = songs,
+                groups = listOf(Group("g1", "睡前", listOf("song0", "song2")), Group("g2", "開車", listOf("song1"))),
+                prefs = mapOf("song0" to SongPrefs(gainDb = 3f, lyrics = listOf(
+                    LyricTrack("日文", "[00:10]月の光に\n[00:15]兎が跳ねる\n[00:20]静かな夜に\n[00:26]歌が聞こえる"),
+                    LyricTrack("羅馬拼音", "tsuki no hikari ni\nusagi ga haneru\nshizuka na yoru ni\nuta ga kikoeru"),
+                    LyricTrack("中文翻譯", "在月光之下\n兔子跳躍著\n在寂靜的夜裡\n聽見了歌聲"),
+                ))),
+            )
+        }
+        runBlocking { Covers.setColor(ApplicationProvider.getApplicationContext(), "song1", Color.rgb(62, 123, 250)) }
+        player.apply {
+            songId = "song0"; playing = false; durationMs = 180_000; fixedPosition = 16_000
+            queue = songs.mapIndexed { i, s -> PlayerUi.QueueEntry(i, s.id) }
+        }
+    }
+
+    private fun shot(name: String) = captureScreenRoboImage("build/shots/$name.png")
+
+    @Test fun library() {
+        rule.setContent { RabbitTheme { RabbitAppScreen(player) } }
+        shot("library")
+        rule.onAllNodesWithContentDescription("加入群組")[1].performClick()
+        rule.waitForIdle(); shot("add_to_group")
+        rule.onNodeWithText("睡前").performClick()
+        assertEquals(listOf("song0", "song2", "song1"), Store.data.value.groups[0].songIds)
+        rule.onNodeWithText("完成").performClick()
+        rule.onNodeWithText("群組").performClick()
+        rule.onNodeWithText("睡前").performClick()
+        rule.waitForIdle(); shot("group")
+        rule.onAllNodesWithContentDescription("移出群組")[0].performClick()
+        rule.waitForIdle()
+        assertEquals(listOf("song2", "song1"), Store.data.value.groups[0].songIds)
+        rule.onNodeWithContentDescription("刪除群組").performClick()
+        rule.onNodeWithText("刪除").performClick()
+        rule.waitForIdle()
+        assertEquals(listOf("g2"), Store.data.value.groups.map { it.id })
+        assertEquals(5, Store.data.value.library.size)
+    }
+
+    private fun nowPlaying(page: Int) = rule.setContent {
+        val data by Store.data.collectAsState()
+        RabbitTheme { NowPlaying(player, data, page) {} }
+    }
+
+    @Test fun cover() { nowPlaying(0); shot("cover") }
+    @Test fun lyrics() { nowPlaying(1); rule.mainClock.advanceTimeBy(1000); shot("lyrics") }
+
+    @Test fun sheets() {
+        nowPlaying(0)
+        for ((label, name) in listOf("播放模式" to "mode", "1x" to "speed", "+3 dB" to "volume", "圖片" to "image")) {
+            rule.onNodeWithText(label).performClick()
+            rule.waitForIdle(); shot(name)
+            androidx.test.espresso.Espresso.pressBack()
+            rule.waitForIdle()
+        }
+    }
+
+    @Test fun editLyrics() {
+        nowPlaying(0)
+        rule.onAllNodesWithText("歌詞")[1].performClick()
+        rule.waitForIdle(); shot("lyrics_editor")
+        rule.onNodeWithText("對時間").performClick()
+        rule.waitForIdle(); shot("lyrics_sync")
+        rule.onNodeWithText("標記這一句").performClick()
+        rule.onNodeWithText("完成").performClick()
+        rule.onNodeWithText("儲存").performClick()
+        rule.waitForIdle()
+        assertEquals(true, Store.data.value.prefsOf("song0").lyrics[0].text.startsWith("[00:15.00]兎が跳ねる\n[00:16.00]月の光に"))
+    }
+
+    @Test fun logo() {
+        rule.setContent {
+            Row {
+                Image(painterResource(R.drawable.ic_launcher_foreground), null, Modifier.size(180.dp).background(Yellow))
+                Image(painterResource(R.drawable.logo_dark), null, Modifier.size(180.dp).background(Ink))
+            }
+        }
+        rule.onRoot().captureRoboImage("build/shots/logo.png")
+    }
+}

@@ -1,0 +1,226 @@
+package com.rabbitsong.player
+
+import android.app.PendingIntent
+import android.content.Context
+import android.content.Intent
+import android.media.AudioManager
+import android.media.audiofx.LoudnessEnhancer
+import android.net.Uri
+import android.os.Bundle
+import android.util.Log
+import androidx.annotation.OptIn
+import androidx.media3.common.AudioAttributes
+import androidx.media3.common.C
+import androidx.media3.common.MediaItem
+import androidx.media3.common.MediaMetadata
+import androidx.media3.common.PlaybackParameters
+import androidx.media3.common.Player
+import androidx.media3.common.util.UnstableApi
+import androidx.media3.exoplayer.DefaultRenderersFactory
+import androidx.media3.exoplayer.ExoPlayer
+import androidx.media3.exoplayer.audio.AudioSink
+import androidx.media3.exoplayer.audio.DefaultAudioSink
+import androidx.media3.exoplayer.audio.TeeAudioProcessor
+import androidx.media3.session.CommandButton
+import androidx.media3.session.DefaultMediaNotificationProvider
+import androidx.media3.session.MediaSession
+import androidx.media3.session.MediaSessionService
+import androidx.media3.session.SessionCommand
+import androidx.media3.session.SessionResult
+import com.google.common.util.concurrent.Futures
+import com.google.common.util.concurrent.ListenableFuture
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.cancel
+import kotlinx.coroutines.launch
+import kotlin.math.pow
+
+fun mediaItemFor(context: Context, data: AppData, song: Song): MediaItem = MediaItem.Builder()
+    .setMediaId(song.id)
+    .setUri(song.id)
+    .setMediaMetadata(
+        MediaMetadata.Builder()
+            .setTitle(data.titleOf(song))
+            .setArtist(song.artist.ifEmpty { null })
+            .setArtworkUri(data.prefsOf(song.id).cover?.let { Uri.fromFile(Covers.file(context, it)) })
+            .build()
+    ).build()
+
+/** 背景播放與通知欄的固定媒體播放器。 */
+@OptIn(UnstableApi::class)
+class PlaybackService : MediaSessionService() {
+    private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
+    private lateinit var exo: ExoPlayer
+    private lateinit var player: RabbitPlayer
+    private var session: MediaSession? = null
+    private var enhancer: LoudnessEnhancer? = null
+
+    override fun onCreate() {
+        super.onCreate()
+        exo = ExoPlayer.Builder(this, RenderersFactory(this))
+            .setAudioAttributes(
+                AudioAttributes.Builder().setUsage(C.USAGE_MEDIA).setContentType(C.AUDIO_CONTENT_TYPE_MUSIC).build(),
+                true,
+            )
+            .setHandleAudioBecomingNoisy(true)
+            .setWakeMode(C.WAKE_MODE_LOCAL)
+            .build()
+        val audioSession = getSystemService(AudioManager::class.java).generateAudioSessionId()
+        exo.audioSessionId = audioSession
+        enhancer = try {
+            LoudnessEnhancer(audioSession)
+        } catch (e: RuntimeException) {
+            Log.w(TAG, "LoudnessEnhancer unavailable; boost disabled", e)
+            null
+        }
+        exo.addListener(object : Player.Listener {
+            override fun onMediaItemTransition(mediaItem: MediaItem?, reason: Int) = applyGain(Store.data.value)
+            override fun onIsPlayingChanged(isPlaying: Boolean) =
+                Spectrum.setPlaying(isPlaying, exo.playbackParameters.speed)
+            override fun onPlaybackParametersChanged(p: PlaybackParameters) =
+                Spectrum.setPlaying(exo.isPlaying, p.speed)
+        })
+        player = RabbitPlayer(exo) { Store.messages.tryEmit(it) }
+
+        setMediaNotificationProvider(
+            DefaultMediaNotificationProvider.Builder(this).build().apply { setSmallIcon(R.drawable.ic_notification) }
+        )
+        // 按叉叉後播放器會停在 IDLE，此時不能再把通知叫回來
+        setShowNotificationForIdlePlayer(SHOW_NOTIFICATION_FOR_IDLE_PLAYER_NEVER)
+
+        session = MediaSession.Builder(this, player)
+            .setSessionActivity(
+                PendingIntent.getActivity(
+                    this, 0, Intent(this, MainActivity::class.java), PendingIntent.FLAG_IMMUTABLE,
+                )
+            )
+            .setCallback(Callback())
+            .setMediaButtonPreferences(buttons(Store.data.value.mode))
+            .build()
+
+        scope.launch {
+            var old: AppData? = null
+            Store.data.collect { data ->
+                val before = old
+                old = data
+                if (before?.mode != data.mode) {
+                    player.applyMode(data.mode)
+                    session?.setMediaButtonPreferences(buttons(data.mode))
+                }
+                if (before?.speed != data.speed) exo.setPlaybackSpeed(data.speed)
+                if (before?.prefs != data.prefs) {
+                    applyGain(data)
+                    refreshMetadata(data)
+                }
+            }
+        }
+    }
+
+    /** 降低音量用播放器音量，提高音量用內建限幅的 LoudnessEnhancer，避免爆音。 */
+    private fun applyGain(data: AppData) {
+        val db = exo.currentMediaItem?.let { data.prefsOf(it.mediaId).gainDb } ?: 0f
+        exo.volume = if (db < 0) 10f.pow(db / 20f) else 1f
+        try {
+            enhancer?.setTargetGain((db.coerceAtLeast(0f) * 100).toInt())
+            enhancer?.enabled = db > 0
+        } catch (e: RuntimeException) {
+            Log.w(TAG, "setTargetGain failed", e)
+        }
+    }
+
+    /** 改了歌名或圖片時，同步更新佇列與通知欄，不中斷播放。 */
+    private fun refreshMetadata(data: AppData) {
+        val songs = data.library.associateBy { it.id }
+        for (i in 0 until exo.mediaItemCount) {
+            val old = exo.getMediaItemAt(i)
+            val new = mediaItemFor(this, data, songs[old.mediaId] ?: continue)
+            if (new.mediaMetadata.title != old.mediaMetadata.title ||
+                new.mediaMetadata.artworkUri != old.mediaMetadata.artworkUri
+            ) exo.replaceMediaItem(i, new)
+        }
+    }
+
+    /** 系統會自動放上一首、播放、下一首與進度條，剩下兩格依序是播放模式與右下角的叉叉。 */
+    private fun buttons(mode: PlayMode) = listOf(
+        button(mode.combinedIcon, mode.combinedLabel, MODE),
+        button(R.drawable.ic_close, "關閉", CLOSE),
+    )
+
+    private fun button(icon: Int, label: String, command: SessionCommand) =
+        CommandButton.Builder(CommandButton.ICON_UNDEFINED)
+            .setCustomIconResId(icon)
+            .setDisplayName(label)
+            .setSessionCommand(command)
+            .setSlots(CommandButton.SLOT_OVERFLOW)
+            .build()
+
+    private fun close() {
+        exo.pause()
+        exo.stop()
+        stopSelf()
+    }
+
+    private inner class Callback : MediaSession.Callback {
+        override fun onConnect(session: MediaSession, controller: MediaSession.ControllerInfo) =
+            MediaSession.ConnectionResult.AcceptedResultBuilder(session)
+                .setAvailableSessionCommands(
+                    MediaSession.ConnectionResult.DEFAULT_SESSION_COMMANDS.buildUpon().add(MODE).add(CLOSE).build()
+                ).build()
+
+        override fun onCustomCommand(
+            session: MediaSession, controller: MediaSession.ControllerInfo, customCommand: SessionCommand, args: Bundle,
+        ): ListenableFuture<SessionResult> {
+            when (customCommand.customAction) {
+                MODE.customAction -> Store.update { it.copy(mode = it.mode.nextCombined()) }
+                CLOSE.customAction -> close()
+            }
+            return Futures.immediateFuture(SessionResult(SessionResult.RESULT_SUCCESS))
+        }
+
+        // 控制端只傳歌曲 ID，這裡補回實際檔案位置
+        override fun onAddMediaItems(
+            mediaSession: MediaSession, controller: MediaSession.ControllerInfo, mediaItems: List<MediaItem>,
+        ): ListenableFuture<List<MediaItem>> {
+            val data = Store.data.value
+            val songs = data.library.associateBy { it.id }
+            return Futures.immediateFuture(
+                mediaItems.mapNotNull { songs[it.mediaId] }.map { mediaItemFor(this@PlaybackService, data, it) }
+            )
+        }
+
+        override fun onSetMediaItems(
+            mediaSession: MediaSession, controller: MediaSession.ControllerInfo,
+            mediaItems: List<MediaItem>, startIndex: Int, startPositionMs: Long,
+        ): ListenableFuture<MediaSession.MediaItemsWithStartPosition> {
+            player.expectNewQueue()
+            return super.onSetMediaItems(mediaSession, controller, mediaItems, startIndex, startPositionMs)
+        }
+    }
+
+    override fun onGetSession(controllerInfo: MediaSession.ControllerInfo) = session
+
+    override fun onDestroy() {
+        scope.cancel()
+        Spectrum.setPlaying(false, 1f)
+        session?.release()
+        session = null
+        exo.release()
+        enhancer?.release()
+        super.onDestroy()
+    }
+
+    private class RenderersFactory(context: Context) : DefaultRenderersFactory(context) {
+        override fun buildAudioSink(
+            context: Context, enableFloatOutput: Boolean, enableAudioTrackPlaybackParams: Boolean,
+        ): AudioSink = DefaultAudioSink.Builder(context)
+            .setAudioProcessors(arrayOf(TeeAudioProcessor(Spectrum)))
+            .build()
+    }
+
+    companion object {
+        private const val TAG = "PlaybackService"
+        private val MODE = SessionCommand("com.rabbitsong.MODE", Bundle.EMPTY)
+        private val CLOSE = SessionCommand("com.rabbitsong.CLOSE", Bundle.EMPTY)
+    }
+}
