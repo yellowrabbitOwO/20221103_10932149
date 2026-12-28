@@ -31,3 +31,15 @@ Android 的系統媒體控制最多五個按鈕，而且只有它能提供可拖
 上一首、播放、下一首與叉叉占四格，所以順序與重複合併成一個按鈕，依序切換六種模式：
 順序單次、順序循環、隨機單次、隨機循環、單首重複、單首停止。
 每輪是否重新排序則在 App 內設定。
+
+## 更換圖片
+
+| 用途 | 檔案（`app/src/main/res/`） | 尺寸 |
+| --- | --- | --- |
+| App 圖示前景 | `drawable/ic_launcher_foreground` | 1024×1024 PNG 透明背景，主體放在中央直徑 620 的圓內 |
+| App 圖示背景 | `values/themes.xml` 的 `rabbit_yellow`，或同尺寸不透明圖片 | 1024×1024 |
+| 預設歌曲圖片 | `drawable-nodpi/default_cover.png` | 1080×1080 |
+| App 內 LOGO | `drawable/logo_dark` | 512×512 PNG 透明背景 |
+| 通知欄小圖示 | `drawable/ic_notification` | 96×96 PNG，純白加透明背景 |
+
+以 PNG 取代 `drawable/` 裡的向量圖時，請放進 `drawable-nodpi/` 並刪除同名的 `.xml`。

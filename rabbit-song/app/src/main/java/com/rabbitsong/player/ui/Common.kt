@@ -25,11 +25,9 @@ import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
-import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import com.rabbitsong.player.Covers
-import com.rabbitsong.player.R
 import java.util.Locale
 
 val Yellow = Color(0xFFFFC629)
@@ -67,9 +65,8 @@ fun CoverImage(songId: String?, cover: String?, sizePx: Int, corner: Dp, modifie
         image = songId?.let { Covers.load(context, it, cover, sizePx)?.asImageBitmap() }
     }
     Box(modifier.clip(RoundedCornerShape(corner)).background(PanelHigh), Alignment.Center) {
-        val current = image
-        if (current != null) Image(current, null, Modifier.fillMaxSize(), contentScale = ContentScale.Crop)
-        else Image(painterResource(R.drawable.logo_dark), null, Modifier.fillMaxSize())
+        val fallback = remember(sizePx) { Covers.appDefault(context, sizePx).asImageBitmap() }
+        Image(image ?: fallback, null, Modifier.fillMaxSize(), contentScale = ContentScale.Crop)
     }
 }
 

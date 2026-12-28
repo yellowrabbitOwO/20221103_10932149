@@ -16,6 +16,9 @@ import kotlin.math.max
 /** 歌曲圖片：上傳的圖片與純色都存成 App 內的圖檔，通知欄與畫面共用同一份。 */
 object Covers {
     private const val MAX_SIZE = 1080
+
+    /** 存在 [SongPrefs.cover] 的特殊值：即使音檔有內嵌封面也用 App 預設圖片。 */
+    const val APP_DEFAULT = "app-default"
     private val none = Bitmap.createBitmap(1, 1, Bitmap.Config.ARGB_8888)
     private val cache = object : LruCache<String, Bitmap>(48 * 1024) {
         override fun sizeOf(key: String, value: Bitmap) = max(1, value.byteCount / 1024)
@@ -43,6 +46,24 @@ object Covers {
         save(context, songId, bitmap)
     }
 
+    suspend fun useAppDefault(context: Context, songId: String) =
+        withContext(io) { replace(context, songId, APP_DEFAULT) }
+
+    /** 通知欄用的圖片位置；null 表示交給播放器讀取內嵌封面。 */
+    fun artworkUri(context: Context, song: Song, cover: String?): Uri? = when {
+        cover != null && cover != APP_DEFAULT -> Uri.fromFile(file(context, cover))
+        cover == APP_DEFAULT || song.hasArt == false ->
+            Uri.parse("android.resource://${context.packageName}/drawable/default_cover")
+        else -> null
+    }
+
+    /** App 預設圖片（res/drawable-nodpi/default_cover.png）。 */
+    fun appDefault(context: Context, size: Int): Bitmap {
+        val key = "$APP_DEFAULT@$size"
+        return cache.get(key) ?: context.resources.openRawResource(R.drawable.default_cover)
+            .use { decode(it.readBytes(), size)!! }.also { cache.put(key, it) }
+    }
+
     suspend fun remove(context: Context, songId: String) = withContext(io) { replace(context, songId, null) }
 
     private fun save(context: Context, songId: String, bitmap: Bitmap) {
@@ -54,11 +75,12 @@ object Covers {
     private fun replace(context: Context, songId: String, name: String?) {
         val old = Store.data.value.prefsOf(songId).cover
         Store.update { d -> d.withPrefs(songId) { it.copy(cover = name) } }
-        old?.let { file(context, it).delete() }
+        old?.takeIf { it != APP_DEFAULT }?.let { file(context, it).delete() }
     }
 
-    /** 自訂圖片優先，其次是音檔內嵌封面；都沒有則回傳 null。 */
+    /** 自訂圖片優先，其次是音檔內嵌封面；該用 App 預設圖片時回傳 null。 */
     suspend fun load(context: Context, songId: String, cover: String?, size: Int): Bitmap? {
+        if (cover == APP_DEFAULT) return null
         val key = "${cover ?: songId}@$size"
         cache.get(key)?.let { return it.takeIf { b -> b !== none } }
         val bitmap = withContext(io) {

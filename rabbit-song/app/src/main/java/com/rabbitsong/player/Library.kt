@@ -52,7 +52,7 @@ object Library {
                 val sorted = found.sortedWith { a, b -> collator.compare(a.fileName, b.fileName) }
                 Store.update { it.copy(library = sorted) }
                 // 標籤讀取較慢，分批補上，讓列表先出現
-                sorted.filter { !it.tagsRead }.chunked(25).forEach { chunk ->
+                sorted.filter { !it.tagsRead || it.hasArt == null }.chunked(25).forEach { chunk ->
                     val tagged = chunk.map { ensureActive(); readTags(app, it) }.associateBy { it.id }
                     Store.update { d -> d.copy(library = d.library.map { tagged[it.id] ?: it }) }
                 }
@@ -112,9 +112,10 @@ object Library {
                 artist = r.extractMetadata(MediaMetadataRetriever.METADATA_KEY_ARTIST).orEmpty(),
                 durationMs = r.extractMetadata(MediaMetadataRetriever.METADATA_KEY_DURATION)?.toLongOrNull() ?: 0,
                 tagsRead = true,
+                hasArt = r.embeddedPicture != null,
             )
         }
     } catch (_: Exception) {
-        song.copy(tagsRead = true)
+        song.copy(tagsRead = true, hasArt = false)
     }
 }

@@ -128,18 +128,10 @@ fun NowPlaying(player: PlayerUi, data: AppData, initialPage: Int = 0, onClose: (
             Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 10.dp),
             Arrangement.SpaceEvenly, Alignment.CenterVertically,
         ) {
-            val order = data.mode.order
-            IconButton({
-                val all = OrderSetting.entries
-                val next = all[(order.ordinal + 1) % all.size]
-                Store.update { it.copy(mode = it.mode.withOrder(next)) }
-                Store.messages.tryEmit(next.label)
-            }) {
-                Icon(
-                    painterResource(if (order == OrderSetting.SHUFFLE_KEEP) R.drawable.ic_shuffle_loop else R.drawable.ic_shuffle),
-                    order.label, tint = if (data.mode.shuffle) Yellow else Muted,
-                )
-            }
+            ModeMenu(
+                "播放順序", OrderSetting.entries, data.mode.order, { it.label }, ::orderIcon,
+                if (data.mode.shuffle) Yellow else Muted,
+            ) { o -> Store.update { it.copy(mode = it.mode.withOrder(o)) } }
             IconButton({ player.previous() }, Modifier.size(56.dp)) { Icon(Icons.Default.SkipPrevious, "上一首", Modifier.size(38.dp)) }
             FilledIconButton({ player.toggle() }, Modifier.size(72.dp)) {
                 Icon(
@@ -148,12 +140,9 @@ fun NowPlaying(player: PlayerUi, data: AppData, initialPage: Int = 0, onClose: (
                 )
             }
             IconButton({ player.next() }, Modifier.size(56.dp)) { Icon(Icons.Default.SkipNext, "下一首", Modifier.size(38.dp)) }
-            IconButton({
-                val all = RepeatSetting.entries
-                val next = all[(data.mode.repeat.ordinal + 1) % all.size]
-                Store.update { it.copy(mode = it.mode.copy(repeat = next)) }
-                Store.messages.tryEmit(next.label)
-            }) { Icon(painterResource(repeatIcon(data.mode.repeat)), data.mode.repeat.label, tint = Yellow) }
+            ModeMenu(
+                "重複模式", RepeatSetting.entries, data.mode.repeat, { it.label }, ::repeatIcon, Yellow,
+            ) { r -> Store.update { it.copy(mode = it.mode.copy(repeat = r)) } }
         }
 
         Row(Modifier.fillMaxWidth().padding(horizontal = 8.dp).padding(bottom = 8.dp), Arrangement.SpaceEvenly) {
@@ -172,7 +161,7 @@ fun NowPlaying(player: PlayerUi, data: AppData, initialPage: Int = 0, onClose: (
         Sheets.MODE -> ModeSheet(data, dismiss)
         Sheets.SPEED -> SpeedSheet(data, dismiss)
         Sheets.VOLUME -> VolumeSheet(id, prefs, dismiss)
-        Sheets.COVER -> CoverSheet(id, prefs, dismiss)
+        Sheets.COVER -> CoverSheet(song, prefs, dismiss)
         Sheets.GROUP -> AddToGroupDialog(data, id, dismiss)
         Sheets.LYRICS -> LyricsEditor(player, id, dismiss)
         Sheets.RENAME -> TextDialog("歌曲名稱", data.titleOf(song), "儲存", dismiss) { name ->
@@ -180,6 +169,33 @@ fun NowPlaying(player: PlayerUi, data: AppData, initialPage: Int = 0, onClose: (
             Store.update { d -> d.withPrefs(id) { it.copy(customTitle = name.takeIf { n -> n != original }) } }
         }
         null -> Unit
+    }
+}
+
+private fun orderIcon(o: OrderSetting) = when (o) {
+    OrderSetting.SEQUENTIAL -> R.drawable.ic_sequential
+    OrderSetting.SHUFFLE_RENEW -> R.drawable.ic_shuffle
+    OrderSetting.SHUFFLE_KEEP -> R.drawable.ic_shuffle_loop
+}
+
+/** 按一下跳出所有選項的按鈕，目前的選項會打勾。 */
+@Composable
+private fun <T> ModeMenu(
+    title: String, options: List<T>, selected: T, label: (T) -> String, icon: (T) -> Int, tint: Color, onSelect: (T) -> Unit,
+) = Box {
+    var open by remember { mutableStateOf(false) }
+    IconButton({ open = true }) { Icon(painterResource(icon(selected)), "$title：${label(selected)}", tint = tint) }
+    DropdownMenu(open, { open = false }, containerColor = PanelHigh) {
+        Text(title, Modifier.padding(horizontal = 16.dp, vertical = 8.dp), color = Muted, fontSize = 13.sp)
+        options.forEach { option ->
+            val color = if (option == selected) Yellow else MaterialTheme.colorScheme.onSurface
+            DropdownMenuItem(
+                { Text(label(option), color = color) },
+                { open = false; onSelect(option) },
+                leadingIcon = { Icon(painterResource(icon(option)), null, tint = color) },
+                trailingIcon = { if (option == selected) Icon(Icons.Default.Check, "目前選項", tint = Yellow) },
+            )
+        }
     }
 }
 
@@ -416,7 +432,8 @@ private val swatches = listOf(
 
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
-private fun CoverSheet(id: String, prefs: SongPrefs, onDismiss: () -> Unit) {
+private fun CoverSheet(song: Song, prefs: SongPrefs, onDismiss: () -> Unit) {
+    val id = song.id
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
     var hue by remember { mutableFloatStateOf(45f) }
@@ -437,11 +454,19 @@ private fun CoverSheet(id: String, prefs: SongPrefs, onDismiss: () -> Unit) {
         if (uri != null) run { Covers.setImage(context, id, uri) }
     }
     Sheet("歌曲圖片", onDismiss) {
-        Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+        val appDefault = prefs.cover == Covers.APP_DEFAULT
+        val custom = prefs.cover != null && !appDefault
+        FlowRow(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
             Button({ picker.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly)) }) {
-                Text(if (prefs.cover == null) "上傳圖片" else "更換圖片")
+                Text(if (custom) "更換圖片" else "上傳圖片")
             }
-            if (prefs.cover != null) OutlinedButton({ run { Covers.remove(context, id) } }) { Text("刪除圖片") }
+            if (!appDefault && song.hasArt != false) {
+                OutlinedButton({ run { Covers.useAppDefault(context, id) } }) { Text("改用 App 預設圖片") }
+            }
+            if (appDefault && song.hasArt != false) {
+                OutlinedButton({ run { Covers.remove(context, id) } }) { Text("改用歌曲內建圖片") }
+            }
+            if (custom) OutlinedButton({ run { Covers.remove(context, id) } }) { Text("刪除圖片") }
         }
         Spacer(Modifier.height(18.dp))
         Text("或使用純色", color = Muted, fontSize = 13.sp)

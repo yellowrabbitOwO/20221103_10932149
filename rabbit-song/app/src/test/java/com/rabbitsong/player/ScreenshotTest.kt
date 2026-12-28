@@ -34,7 +34,7 @@ class ScreenshotTest {
 
     @Before fun seed() {
         val names = listOf("月の兎.flac", "Moonlight Hop.mp3", "晚安曲.m4a", "紅蘿蔔進行曲.mp3", "Yellow Ears.ogg")
-        val songs = names.mapIndexed { i, n -> Song("song$i", n, "收藏", listOf("Usagi", "", "小白")[i % 3], 180_000L + i * 21_000, tagsRead = true) }
+        val songs = names.mapIndexed { i, n -> Song("song$i", n, "收藏", listOf("Usagi", "", "小白")[i % 3], 180_000L + i * 21_000, tagsRead = true, hasArt = i == 0) }
         Store.update {
             AppData(
                 folderUri = "x", library = songs,
@@ -92,6 +92,41 @@ class ScreenshotTest {
             androidx.test.espresso.Espresso.pressBack()
             rule.waitForIdle()
         }
+    }
+
+    @Test fun modeMenus() {
+        nowPlaying(0)
+        rule.onNodeWithContentDescription("播放順序：按順序播放").performClick()
+        rule.waitForIdle(); shot("menu_order")
+        rule.onNodeWithText("隨機播放（每輪回到排序頂端）").performClick()
+        assertEquals(OrderSetting.SHUFFLE_KEEP, Store.data.value.mode.order)
+        rule.onNodeWithContentDescription("重複模式：循環列表").performClick()
+        rule.waitForIdle(); shot("menu_repeat")
+        RepeatSetting.entries.forEach { rule.onNodeWithText(it.label).assertExists() }
+        rule.onNodeWithText("單首播放後停止").performClick()
+        assertEquals(RepeatSetting.STOP_AFTER_ONE, Store.data.value.mode.repeat)
+    }
+
+    @Test fun appDefaultCover() {
+        nowPlaying(0)
+        rule.onNodeWithText("圖片").performClick()
+        rule.onNodeWithText("改用 App 預設圖片").performClick()
+        rule.waitUntil(5000) { Store.data.value.prefsOf("song0").cover == Covers.APP_DEFAULT }
+        rule.waitUntil(5000) { rule.onAllNodesWithText("歌曲圖片").fetchSemanticsNodes().isEmpty() }
+        rule.onNodeWithText("圖片").performClick()
+        rule.onNodeWithText("改用歌曲內建圖片").performClick()
+        rule.waitUntil(5000) { Store.data.value.prefsOf("song0").cover == null }
+    }
+
+    @Test fun artworkForNotification() {
+        val app = ApplicationProvider.getApplicationContext<RabbitApp>()
+        val plain = Song("x", "x.mp3", hasArt = false)
+        val uri = Covers.artworkUri(app, plain, null)!!
+        // 通知欄走 Media3 的載圖流程，確認它真的讀得到預設圖片
+        val bitmap = androidx.media3.datasource.DataSourceBitmapLoader(app).loadBitmap(uri).get()
+        assertEquals(bitmap.width, bitmap.height)
+        assertEquals(uri, Covers.artworkUri(app, plain.copy(hasArt = true), Covers.APP_DEFAULT))
+        assertEquals(null, Covers.artworkUri(app, plain.copy(hasArt = true), null))
     }
 
     @Test fun editLyrics() {

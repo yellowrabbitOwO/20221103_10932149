@@ -5,7 +5,6 @@ import android.content.Context
 import android.content.Intent
 import android.media.AudioManager
 import android.media.audiofx.LoudnessEnhancer
-import android.net.Uri
 import android.os.Bundle
 import android.util.Log
 import androidx.annotation.OptIn
@@ -43,7 +42,7 @@ fun mediaItemFor(context: Context, data: AppData, song: Song): MediaItem = Media
         MediaMetadata.Builder()
             .setTitle(data.titleOf(song))
             .setArtist(song.artist.ifEmpty { null })
-            .setArtworkUri(data.prefsOf(song.id).cover?.let { Uri.fromFile(Covers.file(context, it)) })
+            .setArtworkUri(Covers.artworkUri(context, song, data.prefsOf(song.id).cover))
             .build()
     ).build()
 
@@ -109,10 +108,8 @@ class PlaybackService : MediaSessionService() {
                     session?.setMediaButtonPreferences(buttons(data.mode))
                 }
                 if (before?.speed != data.speed) exo.setPlaybackSpeed(data.speed)
-                if (before?.prefs != data.prefs) {
-                    applyGain(data)
-                    refreshMetadata(data)
-                }
+                if (before?.prefs != data.prefs) applyGain(data)
+                if (before?.prefs != data.prefs || before.library != data.library) refreshMetadata(data)
             }
         }
     }

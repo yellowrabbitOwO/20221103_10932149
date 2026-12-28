@@ -13,6 +13,8 @@ data class Song(
     val lastModified: Long = 0,
     val size: Long = 0,
     val tagsRead: Boolean = false,
+    /** 音檔有沒有內嵌封面；null 表示還沒檢查。 */
+    val hasArt: Boolean? = null,
 )
 
 /** 某一種語言的歌詞，[text] 可以是 LRC、SRT 或沒有時間的純文字。 */
@@ -24,6 +26,7 @@ data class LyricTrack(val label: String, val text: String, val visible: Boolean 
 data class SongPrefs(
     val customTitle: String? = null,
     val gainDb: Float = 0f,
+    /** 圖檔名稱、[Covers.APP_DEFAULT]，或 null（用內嵌封面，沒有則用 App 預設圖片）。 */
     val cover: String? = null,
     val lyrics: List<LyricTrack> = emptyList(),
 )
