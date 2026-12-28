@@ -99,7 +99,7 @@ fun NowPlaying(player: PlayerUi, data: AppData, initialPage: Int = 0, onClose: (
         }
 
         HorizontalPager(pager, Modifier.weight(1f).fillMaxWidth()) { page ->
-            if (page == 0) CoverPage(id, prefs, data.ringVisualizer) { panel = Sheets.COVER }
+            if (page == 0) CoverPage(id, prefs, player.playing, data.ringVisualizer) { panel = Sheets.COVER }
             else LyricsPage(player, prefs, position) { panel = Sheets.LYRICS }
         }
 
@@ -224,32 +224,34 @@ private fun SeekBar(player: PlayerUi, position: Long) {
 // ---- 封面與視覺化 ----
 
 @Composable
-private fun CoverPage(id: String, prefs: SongPrefs, ring: Boolean, onEditCover: () -> Unit) = Column(
+private fun CoverPage(id: String, prefs: SongPrefs, playing: Boolean, ring: Boolean, onEditCover: () -> Unit) = Column(
     Modifier.fillMaxSize().padding(horizontal = 24.dp), Arrangement.Center, Alignment.CenterHorizontally,
 ) {
     BoxWithConstraints(Modifier.weight(1f).fillMaxWidth(), Alignment.Center) {
         val side = minOf(maxWidth, maxHeight)
         if (ring) {
-            Visualizer(true, Modifier.size(side))
+            Visualizer(playing, true, Modifier.size(side))
             CoverImage(id, prefs.cover, 1080, side, Modifier.size(side * 0.62f).clickable(onClickLabel = "更換圖片", onClick = onEditCover))
         } else {
             CoverImage(id, prefs.cover, 1080, 24.dp, Modifier.size(side * 0.94f).clickable(onClickLabel = "更換圖片", onClick = onEditCover))
         }
     }
     val toggle = Modifier.clickable(onClickLabel = "切換視覺化樣式") { Store.update { it.copy(ringVisualizer = !it.ringVisualizer) } }
-    if (!ring) Visualizer(false, Modifier.fillMaxWidth().height(84.dp).then(toggle).padding(vertical = 8.dp))
+    if (!ring) Visualizer(playing, false, Modifier.fillMaxWidth().height(84.dp).then(toggle).padding(vertical = 8.dp))
     else Text("環形視覺化・點此切換", toggle.padding(10.dp), color = Muted, fontSize = 12.sp)
 }
 
 @Composable
-private fun Visualizer(ring: Boolean, modifier: Modifier) {
+private fun Visualizer(playing: Boolean, ring: Boolean, modifier: Modifier) {
     val target = remember { FloatArray(Spectrum.BANDS) }
     val shown = remember { FloatArray(Spectrum.BANDS) }
     var frame by remember { mutableLongStateOf(0L) }
-    LaunchedEffect(Unit) {
-        while (isActive) withFrameNanos {
+    LaunchedEffect(playing) {
+        var changed = true
+        // 暫停後等長條降到底就停止重繪，避免耗電
+        while (isActive && (playing || changed)) withFrameNanos {
             Spectrum.read(target)
-            var changed = false
+            changed = false
             for (i in shown.indices) {
                 // 上升快、下降慢，看起來比較順
                 val next = if (target[i] > shown[i]) shown[i] + (target[i] - shown[i]) * 0.6f else shown[i] * 0.88f

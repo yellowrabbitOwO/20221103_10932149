@@ -27,7 +27,7 @@ import org.robolectric.annotation.GraphicsMode
 
 @RunWith(AndroidJUnit4::class)
 @GraphicsMode(GraphicsMode.Mode.NATIVE)
-@Config(qualifiers = "w411dp-h891dp-xhdpi", sdk = [35])
+@Config(qualifiers = "w411dp-h891dp-xhdpi", sdk = [36])
 class ScreenshotTest {
     @get:Rule val rule = createComposeRule()
     private val player = PlayerUi()
@@ -104,7 +104,8 @@ class ScreenshotTest {
         rule.onNodeWithText("完成").performClick()
         rule.onNodeWithText("儲存").performClick()
         rule.waitForIdle()
-        assertEquals(true, Store.data.value.prefsOf("song0").lyrics[0].text.startsWith("[00:15.00]兎が跳ねる\n[00:16.00]月の光に"))
+        val saved = Lyrics.parse(Store.data.value.prefsOf("song0").lyrics[0].text)
+        assertEquals(listOf(Lyrics.Line(15_000, "兎が跳ねる"), Lyrics.Line(16_000, "月の光に")), saved.take(2))
     }
 
     @Test fun logo() {
