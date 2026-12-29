@@ -18,6 +18,8 @@ import com.google.common.util.concurrent.ListenableFuture
 class RabbitPlayer(
     private val exo: ExoPlayer,
     private val onMessage: (String) -> Unit = {},
+    /** 每次要開始播放前詢問；回傳 false 就維持暫停。 */
+    private val mayPlay: () -> Boolean = { true },
 ) : ForwardingSimpleBasePlayer(exo) {
 
     private var mode = PlayMode()
@@ -131,6 +133,17 @@ class RabbitPlayer(
                 .removeAll(COMMAND_SET_SHUFFLE_MODE, COMMAND_SET_REPEAT_MODE)
                 .build()
         ).build()
+    }
+
+    // App、通知欄、耳機按鍵的播放指令都會經過這裡
+    override fun handleSetPlayWhenReady(playWhenReady: Boolean): ListenableFuture<*> =
+        if (playWhenReady && !exo.playWhenReady && !mayPlay()) Futures.immediateVoidFuture()
+        else super.handleSetPlayWhenReady(playWhenReady)
+
+    // 停止後不保留「播放中」的意圖，否則重新準備時會跳過確認直接出聲
+    override fun handleStop(): ListenableFuture<*> {
+        exo.pause()
+        return super.handleStop()
     }
 
     override fun handleSeek(mediaItemIndex: Int, positionMs: Long, seekCommand: Int): ListenableFuture<*> {

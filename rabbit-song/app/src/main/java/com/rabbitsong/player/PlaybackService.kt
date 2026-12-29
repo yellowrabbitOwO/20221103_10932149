@@ -1,8 +1,13 @@
 package com.rabbitsong.player
 
+import android.app.Notification
+import android.app.NotificationChannel
+import android.app.NotificationManager
 import android.app.PendingIntent
 import android.content.Context
 import android.content.Intent
+import android.media.AudioDeviceCallback
+import android.media.AudioDeviceInfo
 import android.media.AudioManager
 import android.media.audiofx.LoudnessEnhancer
 import android.os.Bundle
@@ -32,6 +37,8 @@ import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.launch
 import kotlin.math.pow
 
@@ -77,10 +84,13 @@ class PlaybackService : MediaSessionService() {
             override fun onMediaItemTransition(mediaItem: MediaItem?, reason: Int) = applyGain(Store.data.value)
             override fun onIsPlayingChanged(isPlaying: Boolean) =
                 Spectrum.setPlaying(isPlaying, exo.playbackParameters.speed)
+            override fun onPlayWhenReadyChanged(playWhenReady: Boolean, reason: Int) {
+                if (playWhenReady) SpeakerGuard.onStarted() else SpeakerGuard.onStopped()
+            }
             override fun onPlaybackParametersChanged(p: PlaybackParameters) =
                 Spectrum.setPlaying(exo.isPlaying, p.speed)
         })
-        player = RabbitPlayer(exo) { Store.messages.tryEmit(it) }
+        player = RabbitPlayer(exo, { Store.messages.tryEmit(it) }) { SpeakerGuard.mayPlay(SpeakerGuard.isSpeaker(this)) }
 
         setMediaNotificationProvider(
             DefaultMediaNotificationProvider.Builder(this).build().apply { setSmallIcon(R.drawable.ic_notification) }
@@ -99,6 +109,26 @@ class PlaybackService : MediaSessionService() {
             .setMediaButtonPreferences(buttons(Store.data.value.mode))
             .build()
 
+        getSystemService(AudioManager::class.java).registerAudioDeviceCallback(deviceCallback, null)
+        scope.launch {
+            SpeakerGuard.approved.collect {
+                if (exo.playbackState == Player.STATE_IDLE) exo.prepare()
+                exo.play()
+            }
+        }
+        scope.launch {
+            SpeakerGuard.waiting.collectLatest { waiting ->
+                val manager = getSystemService(NotificationManager::class.java)
+                if (!waiting) manager.cancel(SPEAKER_NOTIFICATION)
+                else if (!SpeakerGuard.appVisible) {
+                    manager.notify(SPEAKER_NOTIFICATION, speakerNotification())
+                    delay(SPEAKER_TIMEOUT_MS)
+                    // 已經打開 App 看到確認視窗時就不要自動取消
+                    if (!SpeakerGuard.appVisible) SpeakerGuard.cancel()
+                }
+            }
+        }
+
         scope.launch {
             var old: AppData? = null
             Store.data.collect { data ->
@@ -113,6 +143,59 @@ class PlaybackService : MediaSessionService() {
                 if (before?.prefs != data.prefs || before.library != data.library) refreshMetadata(data)
             }
         }
+    }
+
+    private val deviceCallback = object : AudioDeviceCallback() {
+        override fun onAudioDevicesAdded(added: Array<out AudioDeviceInfo>) = onRouteChanged()
+        override fun onAudioDevicesRemoved(removed: Array<out AudioDeviceInfo>) = onRouteChanged()
+    }
+
+    private fun onRouteChanged() {
+        checkRoute()
+        // 系統更新實際輸出路徑可能比通知慢，稍後再確認一次
+        scope.launch { delay(500); checkRoute() }
+    }
+
+    /** 播放中的歌若變成未經同意的外放，立刻暫停並詢問。 */
+    private fun checkRoute() {
+        val speaker = SpeakerGuard.isSpeaker(this)
+        if (!speaker) SpeakerGuard.reset()
+        else if (exo.playWhenReady && !SpeakerGuard.mayPlay(true)) exo.pause()
+    }
+
+    /** App 不在畫面上時改用通知確認；通知本身不發出聲音。 */
+    private fun speakerNotification(): Notification {
+        val manager = getSystemService(NotificationManager::class.java)
+        manager.createNotificationChannel(
+            NotificationChannel(SPEAKER_CHANNEL, "外放確認", NotificationManager.IMPORTANCE_HIGH).apply {
+                setSound(null, null)
+                enableVibration(true)
+            }
+        )
+        val open = PendingIntent.getActivity(this, 0, Intent(this, MainActivity::class.java), PendingIntent.FLAG_IMMUTABLE)
+        fun answer(action: String, code: Int) = PendingIntent.getService(
+            this, code, Intent(this, PlaybackService::class.java).setAction(action), PendingIntent.FLAG_IMMUTABLE,
+        )
+        return Notification.Builder(this, SPEAKER_CHANNEL)
+            .setSmallIcon(R.drawable.ic_notification)
+            .setContentTitle("要用手機喇叭播放嗎？")
+            .setContentText("沒有連接藍牙或耳機，目前音量 ${SpeakerGuard.volume(this).label}")
+            .setContentIntent(open)
+            .setDeleteIntent(answer(SPEAKER_NO, 1))
+            .setAutoCancel(true)
+            .setTimeoutAfter(SPEAKER_TIMEOUT_MS)
+            .addAction(Notification.Action.Builder(null, "外放播放", answer(SPEAKER_YES, 2)).build())
+            .addAction(Notification.Action.Builder(null, "不要播放", answer(SPEAKER_NO, 1)).build())
+            .build()
+    }
+
+    override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
+        when (intent?.action) {
+            SPEAKER_YES -> SpeakerGuard.approve()
+            SPEAKER_NO -> SpeakerGuard.cancel()
+            else -> return super.onStartCommand(intent, flags, startId)
+        }
+        return START_NOT_STICKY
     }
 
     /** 降低音量用播放器音量，提高音量用內建限幅的 LoudnessEnhancer，避免爆音。 */
@@ -194,6 +277,9 @@ class PlaybackService : MediaSessionService() {
 
     override fun onDestroy() {
         scope.cancel()
+        getSystemService(AudioManager::class.java).unregisterAudioDeviceCallback(deviceCallback)
+        getSystemService(NotificationManager::class.java).cancel(SPEAKER_NOTIFICATION)
+        SpeakerGuard.reset()
         Spectrum.setPlaying(false, 1f)
         session?.release()
         session = null
@@ -212,6 +298,11 @@ class PlaybackService : MediaSessionService() {
 
     companion object {
         private const val TAG = "PlaybackService"
+        private const val SPEAKER_CHANNEL = "speaker"
+        private const val SPEAKER_NOTIFICATION = 77
+        private const val SPEAKER_TIMEOUT_MS = 60_000L
+        const val SPEAKER_YES = "com.rabbitsong.SPEAKER_YES"
+        const val SPEAKER_NO = "com.rabbitsong.SPEAKER_NO"
         private val ORDER = SessionCommand("com.rabbitsong.ORDER", Bundle.EMPTY)
         private val REPEAT = SessionCommand("com.rabbitsong.REPEAT", Bundle.EMPTY)
     }

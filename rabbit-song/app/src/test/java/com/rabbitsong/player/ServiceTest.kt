@@ -1,8 +1,12 @@
 package com.rabbitsong.player
 
+import android.app.NotificationManager
 import android.content.ComponentName
 import android.content.Intent
+import android.media.AudioDeviceInfo
+import android.media.AudioManager
 import android.os.Bundle
+import android.os.Looper
 import androidx.media3.session.MediaController
 import androidx.media3.session.MediaSession
 import androidx.media3.session.MediaSessionService
@@ -18,7 +22,11 @@ import org.junit.runner.RunWith
 import org.robolectric.Robolectric
 import org.robolectric.Shadows.shadowOf
 import org.robolectric.annotation.Config
+import org.robolectric.shadows.AudioDeviceInfoBuilder
+import com.google.common.collect.ImmutableList
 import java.io.File
+import java.nio.ByteBuffer
+import java.nio.ByteOrder
 
 @RunWith(AndroidJUnit4::class)
 @Config(sdk = [36])
@@ -104,5 +112,87 @@ class ServiceTest {
         runMainLooperUntil { session.player.mediaItemCount == 7 && ui.queue.map { it.index } == real() }
         assertFalse(removed.songId in ui.queue.map { it.songId })
         ui.release()
+    }
+
+    private fun device(type: Int) = AudioDeviceInfoBuilder.newBuilder().setType(type).build()
+
+    private fun route(app: RabbitApp, type: Int) {
+        val shadow = shadowOf(app.getSystemService(AudioManager::class.java))
+        shadow.setAudioDevicesForAttributes(SpeakerGuard.music, ImmutableList.of(device(type)))
+        shadow.setOutputDevices(listOf(device(type)))
+        shadowOf(Looper.getMainLooper()).idle()
+    }
+
+    @Test fun `speaker needs confirmation, bluetooth does not, and losing bluetooth pauses`() {
+        val app = ApplicationProvider.getApplicationContext<RabbitApp>()
+        SpeakerGuard.reset()
+        route(app, AudioDeviceInfo.TYPE_BUILTIN_SPEAKER)
+        val ids = listOf(File.createTempFile("tone", ".wav").apply { writeBytes(silentWav(60)) }.let { "file://" + it.path })
+        Store.update { AppData(library = ids.map { Song(it, "tone.wav") }) }
+        val service = startService()
+        val session = sessionOf(service)
+        val future = MediaController.Builder(app, session.token).buildAsync()
+        runMainLooperUntil { future.isDone }
+        val ui = PlayerUi().apply { attach(future.get()) }
+
+        // 外放：擋下，而且畫面不能顯示成播放中
+        ui.play(ids, ids[0])
+        runMainLooperUntil { SpeakerGuard.waiting.value && session.player.mediaItemCount == 1 }
+        runMainLooperUntil { !ui.playing }
+        assertFalse(session.player.playWhenReady)
+
+        // App 不在畫面上時改發通知，顯示音量與兩個選項
+        val manager = app.getSystemService(NotificationManager::class.java)
+        runMainLooperUntil { shadowOf(manager).getNotification(77) != null }
+        val notification = shadowOf(manager).getNotification(77)
+        assertTrue(notification.extras.getCharSequence("android.text").toString().contains("目前音量"))
+        assertEquals(listOf("外放播放", "不要播放"), notification.actions.map { it.title.toString() })
+
+        // 取消後仍不播放，再按一次會再問；同意才播放
+        service.onStartCommand(Intent(PlaybackService.SPEAKER_NO), 0, 1)
+        runMainLooperUntil { shadowOf(manager).getNotification(77) == null }
+        assertFalse(session.player.playWhenReady)
+        ui.toggle()
+        runMainLooperUntil { SpeakerGuard.waiting.value }
+        service.onStartCommand(Intent(PlaybackService.SPEAKER_YES), 0, 2)
+        runMainLooperUntil { session.player.playWhenReady && ui.playing }
+
+        // 剛暫停又播放不重問
+        session.player.pause(); session.player.play()
+        assertTrue(session.player.playWhenReady)
+
+        // 藍牙：不問；中斷後立刻暫停並重新確認
+        session.player.pause()
+        route(app, AudioDeviceInfo.TYPE_BLUETOOTH_A2DP)
+        session.player.play()
+        assertTrue(session.player.playWhenReady)
+        assertFalse(SpeakerGuard.waiting.value)
+        route(app, AudioDeviceInfo.TYPE_BUILTIN_SPEAKER)
+        shadowOf(app.getSystemService(AudioManager::class.java)).let {
+            it.removeOutputDevice(device(AudioDeviceInfo.TYPE_BLUETOOTH_A2DP), true)
+            it.addOutputDevice(device(AudioDeviceInfo.TYPE_BUILTIN_SPEAKER), true)
+        }
+        runMainLooperUntil { !session.player.playWhenReady && SpeakerGuard.waiting.value }
+        ui.release()
+    }
+
+    private fun silentWav(seconds: Int): ByteArray {
+        val pcm = 8000 * 2 * seconds
+        return ByteBuffer.allocate(44 + pcm).order(ByteOrder.LITTLE_ENDIAN)
+            .put("RIFF".toByteArray()).putInt(36 + pcm).put("WAVEfmt ".toByteArray()).putInt(16).putShort(1).putShort(1)
+            .putInt(8000).putInt(16000).putShort(2).putShort(16).put("data".toByteArray()).putInt(pcm).array()
+    }
+
+    @Test fun `approval expires ten minutes after stopping`() {
+        startService()
+        SpeakerGuard.reset()
+        assertFalse(SpeakerGuard.mayPlay(true))
+        SpeakerGuard.approve()
+        SpeakerGuard.onStopped(1_000)
+        SpeakerGuard.onStarted()
+        assertTrue(SpeakerGuard.mayPlay(true, Long.MAX_VALUE - 1))
+        SpeakerGuard.onStopped(1_000)
+        assertTrue(SpeakerGuard.mayPlay(true, 1_000 + SpeakerGuard.VALID_AFTER_PAUSE_MS - 1))
+        assertFalse(SpeakerGuard.mayPlay(true, 1_000 + SpeakerGuard.VALID_AFTER_PAUSE_MS))
     }
 }

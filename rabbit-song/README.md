@@ -19,6 +19,7 @@ ROG Phone 9 用的 Android 本機音樂播放器（Android 10 以上），Kotlin
 | --- | --- |
 | `RabbitPlayer.kt`、`ShuffleQueue.kt` | 順序、隨機、重複規則 |
 | `PlaybackService.kt` | 背景播放、通知欄播放器、每首歌音量 |
+| `SpeakerGuard.kt` | 手機外放前的確認 |
 | `Library.kt` | 掃描音樂資料夾與子資料夾 |
 | `Lyrics.kt` | LRC、SRT、純文字解析與多語言對齊 |
 | `Spectrum.kt` | 音樂視覺化的頻譜分析 |

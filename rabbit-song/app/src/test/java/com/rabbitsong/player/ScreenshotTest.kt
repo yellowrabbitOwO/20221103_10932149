@@ -95,6 +95,19 @@ class ScreenshotTest {
         }
     }
 
+    @Test fun speakerDialog() {
+        SpeakerGuard.reset()
+        SpeakerGuard.mayPlay(speaker = true)
+        rule.mainClock.autoAdvance = false // 音量會持續更新，畫面不會閒置
+        rule.setContent { RabbitTheme { RabbitAppScreen(player) } }
+        rule.mainClock.advanceTimeBy(1000)
+        shot("speaker")
+        rule.onNodeWithText("目前音量", substring = true).assertExists()
+        rule.onNodeWithText("不要播放").performClick()
+        rule.mainClock.advanceTimeBy(1000)
+        assertEquals(false, SpeakerGuard.waiting.value)
+    }
+
     @Test fun queueFromMiniPlayer() {
         player.index = 2; player.songId = "song2"
         rule.setContent { RabbitTheme { RabbitAppScreen(player) } }

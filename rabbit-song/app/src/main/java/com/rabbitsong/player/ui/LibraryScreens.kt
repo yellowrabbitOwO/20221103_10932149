@@ -1,5 +1,8 @@
 package com.rabbitsong.player.ui
 
+import android.Manifest
+import android.content.pm.PackageManager
+import android.os.Build
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
@@ -40,6 +43,7 @@ import java.util.UUID
 fun RabbitAppScreen(player: PlayerUi) {
     val data by Store.data.collectAsStateWithLifecycle()
     val scanning by Library.scanning.collectAsStateWithLifecycle()
+    val context = LocalContext.current
     val snackbar = remember { SnackbarHostState() }
     LaunchedEffect(Unit) { Store.messages.collect { snackbar.showSnackbar(it) } }
 
@@ -79,6 +83,16 @@ fun RabbitAppScreen(player: PlayerUi) {
                 NowPlaying(player, data) { nowPlaying = false }
                 SnackbarHost(snackbar, Modifier.align(Alignment.BottomCenter).navigationBarsPadding())
             }
+        }
+        val askSpeaker by SpeakerGuard.waiting.collectAsStateWithLifecycle()
+        if (askSpeaker) SpeakerDialog()
+        // 從通知欄按播放時要靠通知來確認，所以第一次播放時請求權限
+        val permission = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { }
+        val hasSong = player.songId != null
+        LaunchedEffect(hasSong) {
+            if (hasSong && Build.VERSION.SDK_INT >= 33 &&
+                context.checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED
+            ) permission.launch(Manifest.permission.POST_NOTIFICATIONS)
         }
         if (showQueue) QueueSheet(player, data) { showQueue = false }
     }
