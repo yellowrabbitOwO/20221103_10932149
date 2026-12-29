@@ -87,6 +87,9 @@ class PlaybackService : MediaSessionService() {
             override fun onPlaybackParametersChanged(p: PlaybackParameters) =
                 Spectrum.setPlaying(exo.isPlaying, p.speed)
         })
+        exo.addListener(object : Player.Listener {
+            override fun onEvents(player: Player, events: Player.Events) = saveQueue(events)
+        })
         player = RabbitPlayer(exo, { Store.messages.tryEmit(it) }) { SpeakerGuard.mayStart(SpeakerGuard.isSpeaker(this)) }
 
         setMediaNotificationProvider(
@@ -140,6 +143,8 @@ class PlaybackService : MediaSessionService() {
                 if (before?.prefs != data.prefs || before.library != data.library) refreshMetadata(data)
             }
         }
+        // 要在套用播放模式之後，否則還原的隨機順序會被重排
+        restoreQueue()
     }
 
     private val deviceCallback = object : AudioDeviceCallback() {
@@ -193,6 +198,43 @@ class PlaybackService : MediaSessionService() {
             else -> return super.onStartCommand(intent, flags, startId)
         }
         return START_NOT_STICKY
+    }
+
+    private var restored = false
+
+    private fun restoreQueue() {
+        val data = Store.data.value
+        val songs = data.library.associateBy { it.id }
+        val queue = Store.queue.value.keepOnly(songs.keys)
+        val last = Store.position.value
+        if (queue.songIds.isNotEmpty()) {
+            val same = Store.queue.value.songIds == queue.songIds && queue.songIds.getOrNull(last.index) == last.songId
+            val index = if (same) last.index else queue.songIds.indexOf(last.songId)
+            player.restore(
+                queue.songIds.map { mediaItemFor(this, data, songs.getValue(it)) }, queue.order,
+                index.coerceAtLeast(0), if (index >= 0) last.positionMs else 0,
+            )
+        }
+        restored = true
+        scope.launch {
+            // 播放中定期記錄位置，App 被系統強制關閉也只差幾秒
+            while (true) { delay(5_000); if (exo.isPlaying) savePosition() }
+        }
+    }
+
+    private fun saveQueue(events: Player.Events) {
+        if (!restored) return
+        if (events.contains(Player.EVENT_TIMELINE_CHANGED)) {
+            Store.queue.value = SavedQueue(
+                List(exo.mediaItemCount) { exo.getMediaItemAt(it).mediaId }, RabbitPlayer.playOrder(exo.currentTimeline, true),
+            )
+        }
+        savePosition()
+    }
+
+    private fun savePosition() {
+        val id = exo.currentMediaItem?.mediaId.orEmpty()
+        Store.position.value = SavedPosition(id, exo.currentMediaItemIndex, exo.currentPosition)
     }
 
     /** 降低音量用播放器音量，提高音量用內建限幅的 LoudnessEnhancer，避免爆音。 */
@@ -273,6 +315,8 @@ class PlaybackService : MediaSessionService() {
     override fun onGetSession(controllerInfo: MediaSession.ControllerInfo) = session
 
     override fun onDestroy() {
+        savePosition()
+        restored = false
         scope.cancel()
         getSystemService(AudioManager::class.java).unregisterAudioDeviceCallback(deviceCallback)
         getSystemService(NotificationManager::class.java).cancel(SPEAKER_NOTIFICATION)

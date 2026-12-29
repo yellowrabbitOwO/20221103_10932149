@@ -73,6 +73,22 @@ data class PlayMode(
     private fun <T> List<T>.after(item: T) = this[(indexOf(item) + 1) % size]
 }
 
+/** 播放列表；[order] 是隨機播放時的順序，內容為 [songIds] 的索引。 */
+@Serializable
+data class SavedQueue(val songIds: List<String> = emptyList(), val order: List<Int> = emptyList()) {
+    /** 去掉已經不在音樂資料夾裡的歌，並重新對應隨機順序。 */
+    fun keepOnly(known: Set<String>): SavedQueue {
+        val kept = songIds.indices.filter { songIds[it] in known }
+        val newIndex = kept.withIndex().associate { (new, old) -> old to new }
+        val mapped = order.mapNotNull { newIndex[it] }
+        return SavedQueue(kept.map { songIds[it] }, if (mapped.toSet().size == kept.size) mapped else kept.indices.toList())
+    }
+}
+
+/** 播到哪裡；和列表分開存，才不用每幾秒重寫整個列表。 */
+@Serializable
+data class SavedPosition(val songId: String = "", val index: Int = 0, val positionMs: Long = 0)
+
 @Serializable
 data class AppData(
     val folderUri: String? = null,

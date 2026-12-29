@@ -23,7 +23,7 @@ ROG Phone 9 用的 Android 本機音樂播放器（Android 10 以上），Kotlin
 | `Library.kt` | 掃描音樂資料夾與子資料夾 |
 | `Lyrics.kt` | LRC、SRT、純文字解析與多語言對齊 |
 | `Spectrum.kt` | 音樂視覺化的頻譜分析 |
-| `Store.kt`、`Model.kt` | 設定、群組等資料（單一 JSON 檔） |
+| `Store.kt`、`Model.kt` | 設定、群組、播放列表與位置（JSON 檔） |
 | `ui/` | 畫面 |
 
 ## 通知欄的限制

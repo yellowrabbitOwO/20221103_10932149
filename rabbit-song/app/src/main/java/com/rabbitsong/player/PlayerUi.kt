@@ -42,7 +42,9 @@ class PlayerUi {
         songId = p.currentMediaItem?.mediaId
         index = p.currentMediaItemIndex
         playing = p.playWhenReady && p.playbackState != Player.STATE_IDLE && p.playbackState != Player.STATE_ENDED
-        durationMs = p.duration.coerceAtLeast(0)
+        // 還原後尚未載入音檔時，先用掃描到的長度，進度條才能顯示與拖曳
+        durationMs = p.duration.takeIf { it > 0 }
+            ?: Store.data.value.library.find { it.id == songId }?.durationMs ?: 0
         val timeline = p.currentTimeline
         queue = if (timeline.windowCount != p.mediaItemCount) emptyList()
         else RabbitPlayer.playOrder(timeline, p.shuffleModeEnabled).map { QueueEntry(it, p.getMediaItemAt(it).mediaId) }

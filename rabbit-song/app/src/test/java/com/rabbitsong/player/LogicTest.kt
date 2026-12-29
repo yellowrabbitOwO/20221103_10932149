@@ -60,6 +60,14 @@ class LogicTest {
         assertTrue(Spectrum.analyze(FloatArray(1024), 44100).all { it < 0.01f })
     }
 
+    @Test fun `saved queue drops missing songs and remaps shuffle order`() {
+        val saved = SavedQueue(listOf("a", "b", "c", "d"), listOf(3, 1, 0, 2))
+        assertEquals(saved, saved.keepOnly(setOf("a", "b", "c", "d")))
+        assertEquals(SavedQueue(listOf("a", "c", "d"), listOf(2, 0, 1)), saved.keepOnly(setOf("a", "c", "d")))
+        assertEquals(SavedQueue(listOf("a", "b"), listOf(0, 1)), SavedQueue(listOf("a", "b")).keepOnly(setOf("a", "b")))
+        assertEquals(SavedQueue(), saved.keepOnly(emptySet()))
+    }
+
     @Test fun `audio detection`() {
         assertTrue(Library.isAudio("a.FLAC", "application/octet-stream"))
         assertFalse(Library.isAudio("list.m3u", "audio/x-mpegurl"))

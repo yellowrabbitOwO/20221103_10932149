@@ -7,6 +7,7 @@ import android.media.AudioDeviceInfo
 import android.media.AudioManager
 import android.os.Bundle
 import android.os.Looper
+import androidx.media3.common.Player
 import androidx.media3.session.MediaController
 import androidx.media3.session.MediaSession
 import androidx.media3.session.MediaSessionService
@@ -31,7 +32,7 @@ import java.nio.ByteOrder
 @RunWith(AndroidJUnit4::class)
 @Config(sdk = [36])
 class ServiceTest {
-    private val service = Robolectric.buildService(PlaybackService::class.java, Intent())
+    private var service = Robolectric.buildService(PlaybackService::class.java, Intent())
 
     private fun startService(): PlaybackService = service.create().get()
 
@@ -195,5 +196,57 @@ class ServiceTest {
         return ByteBuffer.allocate(44 + pcm).order(ByteOrder.LITTLE_ENDIAN)
             .put("RIFF".toByteArray()).putInt(36 + pcm).put("WAVEfmt ".toByteArray()).putInt(16).putShort(1).putShort(1)
             .putInt(8000).putInt(16000).putShort(2).putShort(16).put("data".toByteArray()).putInt(pcm).array()
+    }
+
+    @Test fun `queue, song, position and shuffle order survive a restart without playing`() {
+        val app = ApplicationProvider.getApplicationContext<RabbitApp>()
+        SpeakerGuard.reset()
+        val ids = List(6) { "file://" + File(app.cacheDir, "r$it.wav").apply { writeBytes(silentWav(60)) }.path }
+        Store.update { AppData(library = ids.map { Song(it, "x.mp3", durationMs = 90_000) }, mode = PlayMode(shuffle = true, renewEachCycle = false)) }
+        val first = sessionOf(startService()).player
+        val future = MediaController.Builder(app, sessionOf(service.get()).token).buildAsync()
+        runMainLooperUntil { future.isDone }
+        val ui = PlayerUi().apply { attach(future.get()) }
+        ui.play(ids, ids[2])
+        runMainLooperUntil { first.mediaItemCount == 6 && ui.queue.size == 6 }
+        ui.next()
+        runMainLooperUntil { first.currentMediaItemIndex != 2 && first.playbackState == Player.STATE_READY }
+        ui.seekTo(42_000)
+        runMainLooperUntil { first.currentPosition == 42_000L }
+        val index = first.currentMediaItemIndex
+        val order = RabbitPlayer.playOrder(first.currentTimeline, true)
+        ui.release()
+        service.destroy()
+
+        // 檔案真的寫出去了，不是只留在記憶體
+        val files = listOf("queue.json", "position.json").map { File(app.filesDir, it) }
+        val deadline = System.currentTimeMillis() + 5_000
+        while (System.currentTimeMillis() < deadline && !(files.all { it.exists() } && "42000" in files[1].readText())) Thread.sleep(50)
+        assertEquals(SavedQueue(ids, order), kotlinx.serialization.json.Json.decodeFromString(SavedQueue.serializer(), files[0].readText()))
+        assertEquals(SavedPosition(ids[index], index, 42_000), kotlinx.serialization.json.Json.decodeFromString(SavedPosition.serializer(), files[1].readText()))
+
+        val again = Robolectric.buildService(PlaybackService::class.java, Intent()).create()
+        try {
+            val player = sessionOf(again.get()).player
+            assertEquals(index, player.currentMediaItemIndex)
+            assertEquals(42_000L, player.currentPosition)
+            assertEquals(order, RabbitPlayer.playOrder(player.currentTimeline, true))
+            assertFalse(player.playWhenReady)
+            assertFalse(SpeakerGuard.waiting.value)
+            val shown = PlayerUi().apply { attach(player) }
+            assertEquals(ids[index], shown.songId)
+            assertEquals(90_000L, shown.durationMs)
+            // 按下播放並同意外放後，從原本的位置接著播
+            SpeakerGuard.appVisible = true // App 開著時，詢問不會因模擬時鐘快轉 60 秒而逾時
+            shown.toggle()
+            runMainLooperUntil { SpeakerGuard.waiting.value && player.playbackState == Player.STATE_READY }
+            assertEquals(42_000L, player.currentPosition)
+            SpeakerGuard.approve()
+            runMainLooperUntil { player.isPlaying }
+            assertEquals(index, player.currentMediaItemIndex)
+        } finally {
+            SpeakerGuard.appVisible = false
+            service = again
+        }
     }
 }

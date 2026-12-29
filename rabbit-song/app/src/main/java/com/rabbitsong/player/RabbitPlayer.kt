@@ -81,6 +81,14 @@ class RabbitPlayer(
         freshQueue = true
     }
 
+    /** 還原上次的播放列表，維持暫停，也不預先載入，所以不會跳出通知。 */
+    fun restore(items: List<MediaItem>, order: List<Int>, index: Int, positionMs: Long) {
+        exo.setMediaItems(items, index, positionMs)
+        setOrder(order.toIntArray())
+        finishedCycle = null
+        prepareNextCycle()
+    }
+
     private fun setOrder(order: IntArray) = exo.setShuffleOrder(ShuffleOrder.DefaultShuffleOrder(order, order.size.toLong()))
 
     private fun restartShuffle() {
