@@ -89,6 +89,16 @@ class ServiceTest {
         assertEquals(ids.toSet(), ui.queue.map { it.songId }.toSet())
         assertEquals(ui.index, ui.queue.first().index)
 
+        // 播放群組：隨機模式下整組都在列表裡，順序模式下從第一首開始
+        ui.playAll(ids.take(4), shuffle = true)
+        runMainLooperUntil { session.player.mediaItemCount == 4 && ui.queue.map { it.index } == real() }
+        assertEquals(ids.take(4).toSet(), ui.queue.map { it.songId }.toSet())
+        assertEquals(ui.index, ui.queue.first().index)
+        Store.update { it.copy(mode = PlayMode()) }
+        ui.playAll(ids, shuffle = false)
+        runMainLooperUntil { session.player.mediaItemCount == 8 && ui.queue.map { it.songId } == ids }
+        assertEquals(0, session.player.currentMediaItemIndex)
+
         val removed = ui.queue.last()
         ui.removeFromQueue(removed.index)
         runMainLooperUntil { session.player.mediaItemCount == 7 && ui.queue.map { it.index } == real() }

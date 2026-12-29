@@ -13,8 +13,8 @@ android {
         applicationId = "com.rabbitsong.player"
         minSdk = 29
         targetSdk = 36
-        versionCode = 4
-        versionName = "1.3"
+        versionCode = 5
+        versionName = "1.4"
     }
     signingConfigs {
         // 個人側載用的固定簽章，讓每次建置都能直接覆蓋安裝。若要上架請改用私有金鑰。

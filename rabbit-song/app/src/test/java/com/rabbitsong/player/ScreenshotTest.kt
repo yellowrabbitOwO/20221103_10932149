@@ -66,6 +66,7 @@ class ScreenshotTest {
         rule.onNodeWithText("群組").performClick()
         rule.onNodeWithText("睡前").performClick()
         rule.waitForIdle(); shot("group")
+        rule.onNodeWithText("播放群組").assertIsEnabled()
         rule.onAllNodesWithContentDescription("移出群組")[0].performClick()
         rule.waitForIdle()
         assertEquals(listOf("song2", "song1"), Store.data.value.groups[0].songIds)

@@ -56,6 +56,11 @@ class PlayerUi {
         play()
     }
 
+    /** 播放整組歌曲：順序播放從第一首開始，隨機播放則隨機挑一首開始。 */
+    fun playAll(songIds: List<String>, shuffle: Boolean) {
+        if (songIds.isNotEmpty()) play(songIds, if (shuffle) songIds.random() else songIds.first())
+    }
+
     fun toggle() = player?.run {
         if (playing) pause() else {
             if (playbackState == Player.STATE_IDLE) prepare()

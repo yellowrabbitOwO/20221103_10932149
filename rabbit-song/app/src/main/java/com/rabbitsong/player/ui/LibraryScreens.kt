@@ -228,6 +228,13 @@ private fun GroupDetail(player: PlayerUi, data: AppData, group: Group, onBack: (
             title = { Text(group.name, maxLines = 1, overflow = TextOverflow.Ellipsis, fontWeight = FontWeight.Bold) },
             navigationIcon = { IconButton(onBack) { Icon(Icons.AutoMirrored.Filled.ArrowBack, "返回") } },
             actions = {
+                Button(
+                    { player.playAll(songs.map { it.id }, data.mode.shuffle) }, enabled = songs.isNotEmpty(),
+                    contentPadding = PaddingValues(start = 10.dp, end = 14.dp),
+                ) {
+                    Icon(Icons.Default.PlayArrow, null)
+                    Text("播放群組")
+                }
                 IconButton({ adding = true }) { Icon(Icons.Default.Add, "新增歌曲") }
                 IconButton({ renaming = true }) { Icon(Icons.Default.Edit, "重新命名") }
                 IconButton({ deleting = true }) { Icon(Icons.Default.Delete, "刪除群組") }
