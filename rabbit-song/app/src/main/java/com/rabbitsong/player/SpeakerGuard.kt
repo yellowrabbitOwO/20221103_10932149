@@ -5,15 +5,11 @@ import android.media.AudioAttributes
 import android.media.AudioDeviceInfo
 import android.media.AudioManager
 import android.os.Build
-import android.os.SystemClock
 import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.MutableStateFlow
 
 /** 避免忘了連藍牙時直接從手機喇叭放出聲音：外放前一定要先確認。只在主執行緒使用。 */
 object SpeakerGuard {
-    /** 停止播放超過這段時間後，下次外放要重新確認。 */
-    const val VALID_AFTER_PAUSE_MS = 10 * 60_000L
-
     /** 有一次播放正在等使用者確認。 */
     val waiting = MutableStateFlow(false)
 
@@ -22,7 +18,6 @@ object SpeakerGuard {
 
     var appVisible = false
     private var confirmed = false
-    private var stoppedAt = 0L
 
     data class Volume(val current: Int, val max: Int) {
         val label get() = if (current == 0) "靜音" else "${current * 100 / max}%"
@@ -47,27 +42,19 @@ object SpeakerGuard {
         return audio.getDevices(AudioManager.GET_DEVICES_OUTPUTS).all { it.type in internalTypes }
     }
 
-    /** 開始播放前呼叫。回傳 false 表示先不要播，等待確認。 */
-    fun mayPlay(speaker: Boolean, now: Long = SystemClock.elapsedRealtime()): Boolean {
-        if (!speaker) {
-            reset()
-            return true
-        }
-        if (confirmed && (stoppedAt == Long.MAX_VALUE || now - stoppedAt < VALID_AFTER_PAUSE_MS)) return true
-        confirmed = false
-        waiting.value = true
-        return false
+    /** 每次開始播放前呼叫。外放一律先擋下並詢問，不沿用之前的同意。 */
+    fun mayStart(speaker: Boolean): Boolean {
+        reset()
+        waiting.value = speaker
+        return !speaker
     }
 
-    /** 播放期間同意不會過期。 */
-    fun onStarted() { stoppedAt = Long.MAX_VALUE }
-
-    fun onStopped(now: Long = SystemClock.elapsedRealtime()) { stoppedAt = now }
+    /** 播放中輸出裝置有變動時呼叫。只有這次播放已同意外放才能繼續。 */
+    fun mayContinue(speaker: Boolean): Boolean = confirmed && speaker || mayStart(speaker)
 
     fun approve() {
         if (!waiting.value) return
         confirmed = true
-        stoppedAt = SystemClock.elapsedRealtime()
         waiting.value = false
         approved.tryEmit(Unit)
     }

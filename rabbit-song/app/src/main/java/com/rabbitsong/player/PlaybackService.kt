@@ -84,13 +84,10 @@ class PlaybackService : MediaSessionService() {
             override fun onMediaItemTransition(mediaItem: MediaItem?, reason: Int) = applyGain(Store.data.value)
             override fun onIsPlayingChanged(isPlaying: Boolean) =
                 Spectrum.setPlaying(isPlaying, exo.playbackParameters.speed)
-            override fun onPlayWhenReadyChanged(playWhenReady: Boolean, reason: Int) {
-                if (playWhenReady) SpeakerGuard.onStarted() else SpeakerGuard.onStopped()
-            }
             override fun onPlaybackParametersChanged(p: PlaybackParameters) =
                 Spectrum.setPlaying(exo.isPlaying, p.speed)
         })
-        player = RabbitPlayer(exo, { Store.messages.tryEmit(it) }) { SpeakerGuard.mayPlay(SpeakerGuard.isSpeaker(this)) }
+        player = RabbitPlayer(exo, { Store.messages.tryEmit(it) }) { SpeakerGuard.mayStart(SpeakerGuard.isSpeaker(this)) }
 
         setMediaNotificationProvider(
             DefaultMediaNotificationProvider.Builder(this).build().apply { setSmallIcon(R.drawable.ic_notification) }
@@ -160,7 +157,7 @@ class PlaybackService : MediaSessionService() {
     private fun checkRoute() {
         val speaker = SpeakerGuard.isSpeaker(this)
         if (!speaker) SpeakerGuard.reset()
-        else if (exo.playWhenReady && !SpeakerGuard.mayPlay(true)) exo.pause()
+        else if (exo.playWhenReady && !SpeakerGuard.mayContinue(true)) exo.pause()
     }
 
     /** App 不在畫面上時改用通知確認；通知本身不發出聲音。 */

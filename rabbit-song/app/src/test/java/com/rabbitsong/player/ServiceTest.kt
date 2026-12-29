@@ -157,9 +157,17 @@ class ServiceTest {
         service.onStartCommand(Intent(PlaybackService.SPEAKER_YES), 0, 2)
         runMainLooperUntil { session.player.playWhenReady && ui.playing }
 
-        // 剛暫停又播放不重問
-        session.player.pause(); session.player.play()
+        // 同意後裝置有其他變動也能繼續播，但暫停再播放每次都要重問
+        shadowOf(app.getSystemService(AudioManager::class.java)).addOutputDevice(device(AudioDeviceInfo.TYPE_BUILTIN_EARPIECE), true)
+        shadowOf(Looper.getMainLooper()).idleFor(java.time.Duration.ofSeconds(1))
         assertTrue(session.player.playWhenReady)
+        repeat(2) {
+            session.player.pause(); session.player.play()
+            assertFalse(session.player.playWhenReady)
+            assertTrue(SpeakerGuard.waiting.value)
+            SpeakerGuard.approve()
+            runMainLooperUntil { session.player.playWhenReady }
+        }
 
         // 藍牙：不問；中斷後立刻暫停並重新確認
         session.player.pause()
@@ -167,12 +175,18 @@ class ServiceTest {
         session.player.play()
         assertTrue(session.player.playWhenReady)
         assertFalse(SpeakerGuard.waiting.value)
-        route(app, AudioDeviceInfo.TYPE_BUILTIN_SPEAKER)
-        shadowOf(app.getSystemService(AudioManager::class.java)).let {
-            it.removeOutputDevice(device(AudioDeviceInfo.TYPE_BLUETOOTH_A2DP), true)
-            it.addOutputDevice(device(AudioDeviceInfo.TYPE_BUILTIN_SPEAKER), true)
-        }
-        runMainLooperUntil { !session.player.playWhenReady && SpeakerGuard.waiting.value }
+        // 先耗完之前排定的檢查，確保接下來的暫停來自斷線通知
+        shadowOf(Looper.getMainLooper()).idleFor(java.time.Duration.ofSeconds(1))
+        assertTrue(session.player.playWhenReady)
+        val audio = app.getSystemService(AudioManager::class.java)
+        val bluetooth = audio.getDevices(AudioManager.GET_DEVICES_OUTPUTS).single()
+        shadowOf(audio).setAudioDevicesForAttributes(
+            SpeakerGuard.music, ImmutableList.of(device(AudioDeviceInfo.TYPE_BUILTIN_SPEAKER)),
+        )
+        shadowOf(audio).removeOutputDevice(bluetooth, true)
+        shadowOf(Looper.getMainLooper()).idle()
+        assertFalse(session.player.playWhenReady)
+        assertTrue(SpeakerGuard.waiting.value)
         ui.release()
     }
 
@@ -181,18 +195,5 @@ class ServiceTest {
         return ByteBuffer.allocate(44 + pcm).order(ByteOrder.LITTLE_ENDIAN)
             .put("RIFF".toByteArray()).putInt(36 + pcm).put("WAVEfmt ".toByteArray()).putInt(16).putShort(1).putShort(1)
             .putInt(8000).putInt(16000).putShort(2).putShort(16).put("data".toByteArray()).putInt(pcm).array()
-    }
-
-    @Test fun `approval expires ten minutes after stopping`() {
-        startService()
-        SpeakerGuard.reset()
-        assertFalse(SpeakerGuard.mayPlay(true))
-        SpeakerGuard.approve()
-        SpeakerGuard.onStopped(1_000)
-        SpeakerGuard.onStarted()
-        assertTrue(SpeakerGuard.mayPlay(true, Long.MAX_VALUE - 1))
-        SpeakerGuard.onStopped(1_000)
-        assertTrue(SpeakerGuard.mayPlay(true, 1_000 + SpeakerGuard.VALID_AFTER_PAUSE_MS - 1))
-        assertFalse(SpeakerGuard.mayPlay(true, 1_000 + SpeakerGuard.VALID_AFTER_PAUSE_MS))
     }
 }

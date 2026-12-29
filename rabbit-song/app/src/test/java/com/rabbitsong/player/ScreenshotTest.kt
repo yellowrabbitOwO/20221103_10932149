@@ -97,7 +97,7 @@ class ScreenshotTest {
 
     @Test fun speakerDialog() {
         SpeakerGuard.reset()
-        SpeakerGuard.mayPlay(speaker = true)
+        SpeakerGuard.mayStart(speaker = true)
         rule.mainClock.autoAdvance = false // 音量會持續更新，畫面不會閒置
         rule.setContent { RabbitTheme { RabbitAppScreen(player) } }
         rule.mainClock.advanceTimeBy(1000)
